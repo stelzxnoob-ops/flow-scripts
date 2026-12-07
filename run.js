@@ -73,16 +73,123 @@ function pruneSteps() { // оставляем 6 последних слотов
   dirs.slice(6).forEach((x) => fs.rmSync(path.join(base, x.d), { recursive: true, force: true }));
 }
 const warn = (m) => console.log('@@WARN ' + m);
-const PROBLEM_SRC = '(лимит|квот|исчерп|limit|quota|exceed|слишком много|too many|ошибк|не удалось|failed|something went wrong|try again|попробуйте (ещё|еще|снова)|заблокирован|нарушает|policy)';
+const PROBLEM_SRC = '(don.?t see|do not see|can.?t see|cannot see|no reference|not attached|haven.?t (received|attached)|please (upload|attach)|не вижу|прикрепите|загрузите|лимит|квот|исчерп|limit|quota|exceed|слишком много|too many|ошибк|не удалось|failed|something went wrong|try again|попробуйте (ещё|еще|снова)|заблокирован|нарушает|policy)';
+const REFS_RE = /(don.?t see|do not see|can.?t see|cannot see|no reference|not attached|haven.?t (received|attached)|please (upload|attach)|не вижу|прикрепите|загрузите)/i;
 const LIMIT_RE = /(лимит|квот|исчерп|limit|quota|exceed|слишком много|too many)/i;
 async function problems(page) { // строки текста на странице, похожие на ошибку или лимит
   return page.evaluate((src) => {
     const re = new RegExp(src, 'i'), out = new Set();
-    (document.body.innerText || '').split('\n').forEach((l) => { l = l.trim(); if (l && l.length < 220 && re.test(l)) out.add(l); });
+    (document.body.innerText || '').split('\n').forEach((l) => { l = l.trim(); if (l && l.length < 700 && re.test(l)) out.add(l); });
     return [...out].slice(0, 12);
   }, PROBLEM_SRC).catch(() => []);
 }
 const imgCount = (page) => page.evaluate(() => document.querySelectorAll('img').length).catch(() => 0);
+
+
+// ---- Прикрепление референсов: несколько способов + проверка, что в окне запроса что-то прибавилось ----
+const RECIPE = path.join(ROOT, 'attach_recipe.json'), STRAT_FILE = path.join(ROOT, 'attach_strategy.json');
+async function composerCount(page) { // сколько картинок/«чипов» в окне запроса
+  return page.evaluate(([boxSels, addSels]) => {
+    const q = (sels) => { for (const s of sels) { try { const e = document.querySelector(s); if (e) return e; } catch {} } return null; };
+    const box = q(boxSels), add = q(addSels); if (!box) return 0;
+    let c = box; for (let i = 0; i < 8 && c.parentElement; i++) { c = c.parentElement; if (add && c.contains(add)) break; }
+    return c.querySelectorAll('img, canvas, video, [class*=chip i], [class*=attach i], [class*=ingredient i], [class*=thumb i], [class*=preview i]').length;
+  }, [cfg.selectors.promptBox, cfg.selectors.promptAddBtn]).catch(() => 0);
+}
+const fileData = (f) => { const b = fs.readFileSync(f); return { name: path.basename(f), type: mimeOf(b), b64: b.toString('base64') }; };
+async function attachPaste(page, list) { // как Ctrl+V с картинкой
+  const box = await first(page, cfg.selectors.promptBox); if (!box) throw new Error('ATTACH: нет поля промпта для вставки.');
+  await box.click();
+  for (const f of list) {
+    await page.evaluate(([d, sels]) => {
+      const el = (() => { for (const s of sels) { const e = document.querySelector(s); if (e) return e; } return document.activeElement; })();
+      const bin = atob(d.b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const dt = new DataTransfer(); dt.items.add(new File([u8], d.name, { type: d.type })); el.focus();
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, [fileData(f), cfg.selectors.promptBox]);
+    await sleep(2500);
+  }
+}
+async function attachDrop(page, list) { // как перетаскивание файла в окно запроса
+  for (const f of list) {
+    await page.evaluate(([d, sels]) => {
+      const box = (() => { for (const s of sels) { const e = document.querySelector(s); if (e) return e; } return document.body; })();
+      let t = box; for (let i = 0; i < 4 && t.parentElement; i++) t = t.parentElement;
+      const bin = atob(d.b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const dt = new DataTransfer(); dt.items.add(new File([u8], d.name, { type: d.type }));
+      for (const type of ['dragenter', 'dragover', 'drop']) t.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }, [fileData(f), cfg.selectors.promptBox]);
+    await sleep(2500);
+  }
+}
+// Запись: пользователь один раз прикрепляет референс руками, программа запоминает клики.
+const CAPTURE_JS = `(() => {
+  if (window.__fbRecOn) return; window.__fbRecOn = true;
+  const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+  const KEY = 'button,[role=button],[role=menuitem],[role=option],[role=tab],a,li,mat-option,[tabindex]';
+  document.addEventListener('click', (ev) => {
+    const el = ev.target; if (el.closest && el.closest('#flowbatch-open,#flowbatch-frame')) return;
+    const t = (el.closest && el.closest(KEY)) || el;
+    const aria = t.getAttribute('aria-label'), text = (t.innerText || '').trim().slice(0, 40), tag = t.tagName.toLowerCase(), role = t.getAttribute('role');
+    const cls = (t.getAttribute('class') || '').split(/\\s+/).filter((c) => c && !/^(ng-|mat-mdc-|cdk-)/.test(c)).slice(0, 2).join('.');
+    const clsOf = (x) => (x.getAttribute('class') || '').split(/\\s+/).filter((c) => c && !/^(ng-|mat-mdc-|cdk-)/.test(c)).slice(0, 2).join('.');
+    const inOv = !!t.closest('.cdk-overlay-pane');
+    const same = [...document.querySelectorAll(tag)].filter((x) => vis(x) && x.getAttribute('aria-label') === aria && (x.innerText || '').trim().slice(0, 40) === text && clsOf(x) === cls && (!inOv || x.closest('.cdk-overlay-pane')));
+    window.__fbRec({ tag, aria, text, role, cls, inOverlay: inOv, idx: Math.max(0, same.indexOf(t)), count: same.length });
+  }, true);
+})()`;
+async function findByDesc(page, d) {
+  const h = await page.evaluateHandle((d) => {
+    const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+    const clsOf = (x) => (x.getAttribute('class') || '').split(/\s+/).filter((c) => c && !/^(ng-|mat-mdc-|cdk-)/.test(c)).slice(0, 2).join('.');
+    let c = [...document.querySelectorAll(d.tag)].filter((x) => vis(x) && x.getAttribute('aria-label') === d.aria && (x.innerText || '').trim().slice(0, 40) === d.text && clsOf(x) === (d.cls || '') && (!d.inOverlay || x.closest('.cdk-overlay-pane')));
+    // «новейший» элемент списка: если при записи кликнули по последнему (или список был из одного) — берём последний; если по первому — первый
+    const i = d.count <= 1 || d.idx === d.count - 1 ? c.length - 1 : Math.min(d.idx || 0, c.length - 1);
+    return c[i] || null;
+  }, d);
+  const el = h.asElement(); if (!el) await h.dispose(); return el;
+}
+async function attachRecipe(page, list) {
+  const rec = JSON.parse(fs.readFileSync(RECIPE, 'utf8'));
+  for (const file of list) {
+    for (let i = 0; i < rec.steps.length; i++) {
+      const s = rec.steps[i]; if (s.type === 'file') continue;
+      await sleep(Math.min(Math.max(s.wait || 0, 400), 8000));
+      let el = null; for (let k = 0; k < 8 && !el; k++) { el = await findByDesc(page, s); if (!el) await sleep(500); }
+      if (!el) throw new Error(`ATTACH: не найден элемент записанного шага ${i + 1} («${s.text || s.aria || s.tag}»). Запишите прикрепление заново.`);
+      const next = rec.steps[i + 1];
+      if (next && next.type === 'file') { const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), el.click()]); await fc.setFiles(file); }
+      else await el.click();
+    }
+    await sleep(2500);
+  }
+}
+async function recordAttach(page) {
+  const sample = [...files(path.join(ROOT, cfg.slots[0].foundationDir)), ...listItems().flatMap((i) => i.photos)][0];
+  if (!sample) throw new Error('Для записи нужен хотя бы один образец (шаг 3) или фото товара.');
+  const steps = []; let t0 = Date.now();
+  const push = (s) => { steps.push({ ...s, wait: Date.now() - t0 }); t0 = Date.now(); console.log('@@REC ' + steps.length + ' ' + (s.type === 'file' ? 'выбор файла' : '«' + (s.text || s.aria || s.tag) + '»')); };
+  await page.exposeBinding('__fbRec', (_, d) => push({ type: 'click', ...d }));
+  page.on('filechooser', async (fc) => { push({ type: 'file' }); await fc.setFiles(sample); });
+  await page.evaluate(CAPTURE_JS);
+  console.log('Запись идёт. В окне Flow прикрепите ОДИН референс руками: «+» → «Загрузить» → (файл подставится сам) → клик по картинке, если нужно. Когда референс виден в поле запроса, нажмите «Готово» в панели.');
+  await new Promise((r) => process.stdin.once('data', r));
+  if (!steps.some((s) => s.type === 'file')) throw new Error('В записи не было выбора файла. Повторите: «+» → «Загрузить».');
+  fs.writeFileSync(RECIPE, JSON.stringify({ savedAt: new Date().toISOString(), steps }, null, 1));
+  console.log(`Записано шагов: ${steps.length}. Дальше программа будет прикреплять референсы так же.`);
+}
+function strategies() {
+  const all = [...(fs.existsSync(RECIPE) ? ['recipe'] : []), 'menu', 'paste', 'drop'];
+  let good = null; try { good = JSON.parse(fs.readFileSync(STRAT_FILE, 'utf8')).good; } catch {}
+  return good && all.includes(good) ? [good, ...all.filter((x) => x !== good)] : all;
+}
+async function attachRefs(page, list, strat) {
+  if (!list.length) return;
+  if (strat === 'recipe') return attachRecipe(page, list);
+  if (strat === 'paste') return attachPaste(page, list);
+  if (strat === 'drop') return attachDrop(page, list);
+  return attachMenu(page, list);
+}
 
 async function closeOverlays(page) { // закрыть открытые меню/окна, которые перекрывают страницу
   for (let i = 0; i < 4; i++) {
@@ -93,17 +200,16 @@ async function closeOverlays(page) { // закрыть открытые меню
   }
 }
 
-async function uploadRefs(page, list) {
+async function attachMenu(page, list) {
   if (!list.length) return;
   const wait = () => sleep(4000 + list.length * 1500); // дать картинкам загрузиться
   const input = await first(page, cfg.selectors.fileInput, { timeout: 1000, visible: false });
   if (input) { await input.setInputFiles(list); return wait(); }
   const add = await first(page, cfg.selectors.promptAddBtn);
-  if (!add) throw new Error('Не нашёл кнопку «+» в окне запроса (selectors.promptAddBtn).');
-  const imgs0 = await imgCount(page);
+  if (!add) throw new Error('ATTACH: не найдена кнопка «+» в окне запроса (selectors.promptAddBtn).');
   await add.click();
   const item = await first(page, cfg.selectors.uploadItem, { timeout: 3000 });
-  if (!item) { await page.screenshot({ path: path.join(ROOT, 'inspect_menu.png') }).catch(() => {}); throw new Error('Не нашёл пункт «Загрузить» в меню «+» (selectors.uploadItem). Снимок меню: inspect_menu.png'); }
+  if (!item) { await page.screenshot({ path: path.join(ROOT, 'inspect_menu.png') }).catch(() => {}); throw new Error('ATTACH: не найден пункт «Загрузить» в меню «+» (selectors.uploadItem). Снимок меню: inspect_menu.png'); }
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), item.click()]);
   await chooser.setFiles(list);
   await sleep(3000); await snap(page, 'refs-3s');
@@ -111,8 +217,6 @@ async function uploadRefs(page, list) {
   await page.screenshot({ path: path.join(ROOT, 'inspect_after_upload.png') }).catch(() => {}); // для диагностики: что видно после загрузки
   await snap(page, 'refs');
   await page.evaluate(() => [...document.querySelectorAll('.cdk-overlay-pane, [role=textbox]')].map((e) => { const p = e.closest('form,section,[class*=composer],[class*=prompt]') || e.parentElement; return (p || e).outerHTML.slice(0, 5000); }).join('\n\n=====\n\n')).then((h) => fs.writeFileSync(path.join(ROOT, 'inspect_composer.html'), h)).catch(() => {});
-  const grew = (await imgCount(page)) - imgs0;
-  if (grew < list.length) warn(`Возможно, референсы не прикрепились: ждал +${list.length} картинок на странице, вижу +${Math.max(grew, 0)}. Посмотрите снимок шага «refs».`);
   await closeOverlays(page);
 }
 
@@ -133,7 +237,15 @@ async function generate(page, prompt, refs, outBase) {
 }
 
 async function generate_(page, prompt, refs, outBase) {
-  await uploadRefs(page, refs);
+  const strat = cur.strategy, n0 = await composerCount(page);
+  await attachRefs(page, refs, strat);
+  await closeOverlays(page);
+  const grew = (await composerCount(page)) - n0;
+  await snap(page, 'attached-' + strat);
+  if (refs.length && grew <= 0) {
+    warn(`Способ «${strat}»: в окне запроса ничего не прибавилось — референсы, скорее всего, не прикрепились.`);
+    if (!cur.lastStrategy) throw new Error('ATTACH: способ «' + strat + '» не сработал.');
+  }
   const before = new Set(await srcs(page)); // всё, что уже на странице (в т.ч. загруженные референсы), результатом не считаем
   const box = await first(page, cfg.selectors.promptBox);
   if (!box) throw new Error('Не нашёл поле промпта (selectors.promptBox).');
@@ -171,7 +283,8 @@ async function generate_(page, prompt, refs, outBase) {
     await sleep(3000);
     for (const l of await problems(page)) {
       if (baseline.has(l) || warned.has(l)) continue; warned.add(l); warn('Flow пишет: «' + l + '»');
-      if (LIMIT_RE.test(l)) { await snap(page, 'limit'); throw new Error('LIMIT: ' + l); }
+      if (LIMIT_RE.test(l) && !REFS_RE.test(l)) { await snap(page, 'limit'); throw new Error('LIMIT: ' + l); }
+      if (REFS_RE.test(l) && !fresh.length) { await snap(page, 'no-refs'); throw new Error('REFS: агент Flow пишет, что референсы не прикреплены: ' + l.slice(0, 120)); }
       if (!fresh.length) { await snap(page, 'flow-error'); throw new Error('Flow показал ошибку: ' + l); }
     }
     fresh = (await srcs(page)).filter((s) => !before.has(s));
@@ -192,7 +305,7 @@ async function generate_(page, prompt, refs, outBase) {
 }
 
 (async () => {
-  if (!flag('--login') && !flag('--inspect') && !read(cfg.masterPromptFile)) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2).'); return; }
+  if (!flag('--login') && !flag('--inspect') && !flag('--record-attach') && !read(cfg.masterPromptFile)) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2).'); return; }
   try { await ensureChrome(console.log); } catch (e) { console.log('ОШИБКА: ' + e.message); return; }
   if (flag('--login')) { console.log('Chrome открыт. Войдите в Google в этом окне и откройте Flow. Панель программы: значок расширения справа от адресной строки.'); return; }
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + PORT);
@@ -202,6 +315,7 @@ async function generate_(page, prompt, refs, outBase) {
   if (!page) { page = await ctx.newPage(); await page.goto(cfg.flowUrl); }
   await page.bringToFront(); globalThis.__page = page;
 
+  if (flag('--record-attach')) { await recordAttach(page); await browser.close(); return; }
   if (flag('--inspect')) {
     console.log('Откройте в Flow экран создания картинки (с полем промпта), затем нажмите Enter здесь.');
     await new Promise((r) => process.stdin.once('data', r));
@@ -243,12 +357,14 @@ async function generate_(page, prompt, refs, outBase) {
       console.log(`[${item.name}] ${slot.name}: ${refs.length} реф., генерирую...`);
       try {
         if (cfg.selectors.newProject.length) { const np = await first(page, cfg.selectors.newProject, { timeout: 1500 }); if (np) { await np.click(); await sleep(2500); } }
-        let n;
+        let n; const strs = strategies(), maxAttempts = Math.max((cfg.retries ?? 1) + 1, strs.length);
         for (let attempt = 0; ; attempt++) {
-          cur = { key: `${item.name}__${slot.name}`, n: attempt ? cur.n : 0, clicked: false };
-          try { n = await generate(page, prompt, refs, path.join(outDir, slot.name)); break; }
-          catch (e) { // повтор только если генерация ещё не была запущена (иначе потратим лимит дважды)
-            if (!cur.clicked && attempt < (cfg.retries ?? 1) && !/^(Не нашёл|LIMIT)/.test(e.message)) { warn(`Повтор ${attempt + 1}: ${e.message}`); await closeOverlays(page); await sleep(2500); continue; }
+          const si = Math.min(attempt, strs.length - 1);
+          cur = { key: `${item.name}__${slot.name}`, n: attempt ? cur.n : 0, clicked: false, strategy: strs[si], lastStrategy: si === strs.length - 1 };
+          try { n = await generate(page, prompt, refs, path.join(outDir, slot.name)); fs.writeFileSync(STRAT_FILE, JSON.stringify({ good: cur.strategy })); break; }
+          catch (e) { // повтор: до запуска генерации, либо если агент написал, что нет референсов (лимит при этом не тратится)
+            const retriable = (!cur.clicked || /^REFS/.test(e.message)) && attempt < maxAttempts - 1 && !/^(Не нашёл|LIMIT)/.test(e.message);
+            if (retriable) { warn(`Повтор ${attempt + 1} (следующий способ прикрепления: «${strs[Math.min(attempt + 1, strs.length - 1)]}»): ${e.message}`); await closeOverlays(page); await sleep(2500); continue; }
             throw e;
           }
         }

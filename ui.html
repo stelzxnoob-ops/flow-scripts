@@ -44,6 +44,10 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mu);font-size:13px}la
 <div class="row" style="margin-top:10px"><b>Аккаунт Google:</b><select id="acc" style="font:inherit;padding:6px;border-radius:8px;background:var(--bg);color:var(--tx);border:1px solid var(--ln)"></select>
 <button onclick="accAct('switch')">Переключить</button><button onclick="accNew()">+ Добавить аккаунт</button><button class="d" onclick="accAct('remove')">Удалить</button></div>
 <p class="h" style="margin-top:6px">У каждого аккаунта свой профиль Chrome и свой вход. Счётчик «сегодня» — по нашему подсчёту сохранённых изображений, это не официальные данные Google. Бесплатный лимит на аккаунт по данным из интернета: Nano Banana Pro — около 20 изображений в день, Nano Banana 2.1/2 Lite — около 400 в день суммарно (не проверено по официальной странице; Google может изменить).</p>
+<div style="margin-top:12px;padding:10px;border:1px solid var(--ln);border-radius:8px"><b>Прикрепление референсов к запросу</b>
+<p class="h" style="margin:4px 0 8px" id="recInfo"></p>
+<div class="row"><button class="p" id="recBtn" onclick="start('record')">🎬 Записать прикрепление</button><button id="recDone" onclick="api('enter')" style="display:none">✅ Готово — референс прикреплён</button><button class="d" id="recDel" onclick="if(confirm('Удалить запись?')){api('recipe-delete').then(load)}" style="display:none">Удалить запись</button></div>
+<p class="h" id="recHint" style="display:none;margin:8px 0 0">Сейчас в окне Flow прикрепите <b>один</b> референс руками: «+» → «Загрузить» (файл подставится сам) → при необходимости кликните по картинке. Когда референс виден в поле запроса, нажмите «Готово».</p></div>
 <details><summary>Для настройки (нужно один раз, помогает мне подогнать селекторы)</summary><p class="h" style="margin-top:8px">Откройте во Flow экран создания картинки, нажмите «продолжить» — появятся inspect.json и inspect.png в папке программы.</p>
 <div class="row"><button onclick="api('open',{what:'root'})">📂 Папка программы</button><button onclick="start('inspect')">Проверить страницу Flow</button><button id="enter" onclick="api('enter')" style="display:none">Экран Flow открыт — продолжить</button></div></details></section><section><h2><em>1</em>Папка с товарами</h2><p class="h">Каждое фото в папке = один товар. 10 фото → 30 генераций.</p>
 <div class="row"><input type="text" id="folder" placeholder="Вставьте путь к папке, например C:\Товары" style="flex:1;min-width:260px"><button onclick="setFolder()">Применить</button><button class="p" onclick="pick()">Выбрать папку…</button><button onclick="api('open',{what:'products'})">Открыть</button></div>
@@ -99,10 +103,12 @@ function renderTop(){
  const wl=$('warns');wl.innerHTML='';(S.prog.warnings||[]).slice(-6).reverse().forEach(w=>{const d=document.createElement('div');d.className='warn';d.style.margin='2px 0';d.textContent=w.t+'  ⚠ '+w.text;wl.append(d)});
  const p=S.prog,tot=p.total||0,pc=(n)=>tot?n/tot*100+'%':'0';
  $('b1').style.width=pc(p.done+p.skipped);$('b2').style.width=pc(p.failed);
- $('pill').textContent=S.running?'Работает: '+({login:'вход',inspect:'проверка',run:'генерация'}[S.mode]||S.mode):'Свободно';$('pill').className='pill'+(S.running?' run':'');
+ $('pill').textContent=S.running?'Работает: '+({login:'вход',inspect:'проверка',run:'генерация',record:'запись'}[S.mode]||S.mode):'Свободно';$('pill').className='pill'+(S.running?' run':'');
  $('ptxt').textContent=S.mode==='run'&&tot?`Сделано ${p.done+p.skipped} из ${tot}`+(p.failed?`, ошибок ${p.failed}`:'')+(p.current?` · сейчас: ${p.current.item} → ${LBL[p.current.slot]}`:''):'';
  $('stop').disabled=!S.running;$('enter').style.display=S.running&&S.mode==='inspect'?'':'none';$('go').disabled=S.running;
  const ac=$('acc');if(document.activeElement!==ac){ac.innerHTML='';S.accounts.forEach(a=>{const o=document.createElement('option');o.value=a.name;o.textContent=`${a.name} — сегодня: ${a.today} изобр.`;if(a.name===S.account)o.selected=true;ac.append(o)})}
+ $('recInfo').textContent=S.recipe?'✓ Запись есть: программа повторяет ваши шаги.'+(S.strategy?' Рабочий способ: «'+S.strategy+'».':''):'Записи нет. Пока программа пробует способы сама: меню «+», вставка, перетаскивание'+(S.strategy?' (последний рабочий: «'+S.strategy+'»)':'')+'. Если референсы не прикрепляются — запишите один раз.';
+ $('recDone').style.display=S.running&&S.mode==='record'?'':'none';$('recHint').style.display=S.running&&S.mode==='record'?'block':'none';$('recBtn').disabled=S.running;$('recDel').style.display=S.recipe&&!S.running?'':'none';
  $('loginInfo').textContent=S.chromeUp?'✓ Chrome открыт':(S.loggedIn?'Chrome закрыт (вход сохранён)':'Chrome ещё не открывали')}
 function render(){renderTop();
  const mp=S.prompts.master,pm=$('p_master');if(!pm.dataset.i){pm.dataset.i=1;pm.oninput=()=>editing=true}

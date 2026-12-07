@@ -6,3 +6,6 @@ profiles/
 usage.json
 settings.json
 live/
+attach_recipe.json
+attach_strategy.json
+inspect_composer.html
