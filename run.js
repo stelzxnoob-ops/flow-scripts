@@ -41,6 +41,34 @@ async function save(page, url, file) {
   } catch { const r = await page.context().request.get(url); fs.writeFileSync(file, await r.body()); }
 }
 
+// ---- «Зрение»: снимки шагов и автопроверки ----
+const LIVE = path.join(ROOT, 'live');
+let cur = { key: '', n: 0, clicked: false };
+async function snap(page, label) {
+  try {
+    const dir = path.join(LIVE, 'steps', cur.key); fs.mkdirSync(dir, { recursive: true });
+    const name = String(++cur.n).padStart(2, '0') + '-' + label + '.jpg';
+    await page.screenshot({ path: path.join(dir, name), type: 'jpeg', quality: 60, timeout: 8000 });
+    console.log(`@@STEP ${cur.key}|${name}`);
+  } catch {}
+}
+function pruneSteps() { // оставляем 6 последних слотов
+  const base = path.join(LIVE, 'steps'); if (!fs.existsSync(base)) return;
+  const dirs = fs.readdirSync(base).map((d) => ({ d, t: fs.statSync(path.join(base, d)).mtimeMs })).sort((a, b) => b.t - a.t);
+  dirs.slice(6).forEach((x) => fs.rmSync(path.join(base, x.d), { recursive: true, force: true }));
+}
+const warn = (m) => console.log('@@WARN ' + m);
+const PROBLEM_SRC = '(лимит|квот|исчерп|limit|quota|exceed|слишком много|too many|ошибк|не удалось|failed|something went wrong|try again|попробуйте (ещё|еще|снова)|заблокирован|нарушает|policy)';
+const LIMIT_RE = /(лимит|квот|исчерп|limit|quota|exceed|слишком много|too many)/i;
+async function problems(page) { // строки текста на странице, похожие на ошибку или лимит
+  return page.evaluate((src) => {
+    const re = new RegExp(src, 'i'), out = new Set();
+    (document.body.innerText || '').split('\n').forEach((l) => { l = l.trim(); if (l && l.length < 220 && re.test(l)) out.add(l); });
+    return [...out].slice(0, 12);
+  }, PROBLEM_SRC).catch(() => []);
+}
+const imgCount = (page) => page.evaluate(() => document.querySelectorAll('img').length).catch(() => 0);
+
 async function closeOverlays(page) { // закрыть открытые меню/окна, которые перекрывают страницу
   for (let i = 0; i < 4; i++) {
     const bd = page.locator('.cdk-overlay-backdrop-showing, .cdk-overlay-backdrop.cdk-overlay-dark-backdrop').first();
@@ -57,6 +85,7 @@ async function uploadRefs(page, list) {
   if (input) { await input.setInputFiles(list); return wait(); }
   const add = await first(page, cfg.selectors.promptAddBtn);
   if (!add) throw new Error('Не нашёл кнопку «+» в окне запроса (selectors.promptAddBtn).');
+  const imgs0 = await imgCount(page);
   await add.click();
   const item = await first(page, cfg.selectors.uploadItem, { timeout: 3000 });
   if (!item) { await page.screenshot({ path: path.join(ROOT, 'inspect_menu.png') }).catch(() => {}); throw new Error('Не нашёл пункт «Загрузить» в меню «+» (selectors.uploadItem). Снимок меню: inspect_menu.png'); }
@@ -64,6 +93,9 @@ async function uploadRefs(page, list) {
   await chooser.setFiles(list);
   await wait();
   await page.screenshot({ path: path.join(ROOT, 'inspect_after_upload.png') }).catch(() => {}); // для диагностики: что видно после загрузки
+  await snap(page, 'refs');
+  const grew = (await imgCount(page)) - imgs0;
+  if (grew < list.length) warn(`Возможно, референсы не прикрепились: ждал +${list.length} картинок на странице, вижу +${Math.max(grew, 0)}. Посмотрите снимок шага «refs».`);
   await closeOverlays(page);
 }
 
@@ -88,25 +120,40 @@ async function generate_(page, prompt, refs, outBase) {
   const before = new Set(await srcs(page)); // всё, что уже на странице (в т.ч. загруженные референсы), результатом не считаем
   const box = await first(page, cfg.selectors.promptBox);
   if (!box) throw new Error('Не нашёл поле промпта (selectors.promptBox).');
-  await box.click();
-  await page.keyboard.press('Control+A'); await page.keyboard.press('Delete');
-  await box.fill(prompt).catch(async () => { await page.keyboard.insertText(prompt); });
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const typed = async (insert) => {
+    await box.click();
+    await page.keyboard.press('Control+A'); await page.keyboard.press('Delete');
+    if (insert) await page.keyboard.insertText(prompt); else await box.fill(prompt).catch(async () => { await page.keyboard.insertText(prompt); });
+    return norm(await box.innerText().catch(() => '')).includes(norm(prompt).slice(0, 25));
+  };
+  if (!(await typed(false)) && !(await typed(true))) throw new Error('Промпт не вписался в поле (после двух попыток).');
+  await snap(page, 'prompt');
+  const baseline = new Set(await problems(page)); // что уже написано на странице до запуска — не считаем проблемой
   const gen = await first(page, cfg.selectors.generateBtn);
   if (gen) await gen.click(); else await page.keyboard.press('Control+Enter');
-  // ждём новые картинки и пока их число перестанет расти
-  const end = Date.now() + cfg.waitSeconds * 1000;
+  cur.clicked = true;
+  await sleep(3000); await snap(page, 'generating');
+  // ждём новые картинки и пока их число перестанет расти; параллельно следим за сообщениями об ошибке/лимите
+  const end = Date.now() + cfg.waitSeconds * 1000, warned = new Set();
   let fresh = [], stable = 0, last = -1;
   while (Date.now() < end) {
     await sleep(3000);
-    // референсы тоже картинки: исключаем уже виденные и файлы, которые мы только что загрузили (они мелкие/blob до ответа)
+    for (const l of await problems(page)) {
+      if (baseline.has(l) || warned.has(l)) continue; warned.add(l); warn('Flow пишет: «' + l + '»');
+      if (LIMIT_RE.test(l)) { await snap(page, 'limit'); throw new Error('LIMIT: ' + l); }
+      if (!fresh.length) { await snap(page, 'flow-error'); throw new Error('Flow показал ошибку: ' + l); }
+    }
     fresh = (await srcs(page)).filter((s) => !before.has(s));
     if (fresh.length && fresh.length === last) { if (++stable >= 3) break; } else stable = 0;
     last = fresh.length;
   }
-  if (!fresh.length) throw new Error('Результат не появился за ' + cfg.waitSeconds + ' c.');
-  fresh.forEach((u, i) => save(page, u, `${outBase}_${String.fromCharCode(97 + i)}.png`).catch(() => {}));
-  await sleep(2500);
-  return fresh.length;
+  if (!fresh.length) { await snap(page, 'no-result'); throw new Error('Результат не появился за ' + cfg.waitSeconds + ' c.'); }
+  let saved = 0;
+  await Promise.all(fresh.map((u, i) => { const f = `${outBase}_${String.fromCharCode(97 + i)}.png`; return save(page, u, f).then(() => { if (fs.statSync(f).size < 3000) { fs.rmSync(f); warn('Скачанный файл слишком маленький, пропущен: ' + path.basename(f)); } else saved++; }).catch((e) => warn('Не удалось сохранить картинку: ' + String(e.message).slice(0, 80))); }));
+  await snap(page, 'result');
+  if (!saved) throw new Error('Картинки появились, но сохранить их не удалось.');
+  return saved;
 }
 
 (async () => {
@@ -147,7 +194,8 @@ async function generate_(page, prompt, refs, outBase) {
   const slots = cfg.slots.filter((s) => !only || s.name === only);
   console.log(`@@TOTAL ${items.length * slots.length}`);
 
-  let fatal = false, fails = 0;
+  let fatal = false, fails = 0, stop = '';
+  fs.rmSync(path.join(LIVE, 'steps'), { recursive: true, force: true });
   for (const item of items) {
     if (fatal) break;
     const outDir = path.join(ROOT, 'output', item.name); fs.mkdirSync(outDir, { recursive: true });
@@ -160,13 +208,29 @@ async function generate_(page, prompt, refs, outBase) {
       console.log(`[${item.name}] ${slot.name}: ${refs.length} реф., генерирую...`);
       try {
         if (cfg.selectors.newProject.length) { const np = await first(page, cfg.selectors.newProject, { timeout: 1500 }); if (np) { await np.click(); await sleep(2500); } }
-        const n = await generate(page, prompt, refs, path.join(outDir, slot.name));
+        let n;
+        for (let attempt = 0; ; attempt++) {
+          cur = { key: `${item.name}__${slot.name}`, n: attempt ? cur.n : 0, clicked: false };
+          try { n = await generate(page, prompt, refs, path.join(outDir, slot.name)); break; }
+          catch (e) { // повтор только если генерация ещё не была запущена (иначе потратим лимит дважды)
+            if (!cur.clicked && attempt < (cfg.retries ?? 1) && !/^(Не нашёл|LIMIT)/.test(e.message)) { warn(`Повтор ${attempt + 1}: ${e.message}`); await closeOverlays(page); await sleep(2500); continue; }
+            throw e;
+          }
+        }
         console.log(`   готово, вариантов: ${n}`); fails = 0; console.log(`@@DONE ${item.name}|${slot.name}#${n}`);
-      } catch (e) { console.log('ОШИБКА: ' + e.message); if (/^Не нашёл/.test(e.message) || ++fails >= 2) fatal = true; console.log(`@@FAIL ${item.name}|${slot.name}`); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
+      } catch (e) {
+        console.log('ОШИБКА: ' + e.message); console.log(`@@FAIL ${item.name}|${slot.name}`);
+        if (/^LIMIT/.test(e.message)) { console.log('@@LIMIT'); stop = 'Похоже, исчерпан дневной лимит этого аккаунта. Переключите аккаунт (блок «Подготовка») и запустите снова: готовые слоты пропустятся.'; fatal = true; }
+        else if (/^Не нашёл/.test(e.message)) { stop = 'Не найден элемент на странице Flow. Нужна настройка селекторов (Подготовка → Проверить страницу Flow).'; fatal = true; }
+        else if (++fails >= 2) { stop = 'Две ошибки подряд — остановлено. Посмотрите шаги и предупреждения в панели.'; fatal = true; }
+        cur.key = cur.key || `${item.name}__${slot.name}`; await snap(page, 'error');
+        await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {});
+      }
       await sleep(cfg.pauseBetweenSlotsSec * 1000);
     }
   }
-  if (fatal) console.log('Остановлено: не найден элемент на странице Flow. Нужна настройка селекторов (Подготовка → Проверить страницу Flow).');
+  pruneSteps();
+  if (fatal) console.log('Остановлено: ' + stop);
   else console.log('Всё. Результаты в output/.');
   await browser.close();
 })().catch((e) => { console.log('ОШИБКА: ' + String(e.message).split('\n')[0]); process.exit(1); });

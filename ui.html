@@ -56,6 +56,12 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mu);font-size:13px}la
 <span class="row" style="margin-left:auto"><label class="row mu" style="font-size:13px"><input type="checkbox" id="all" checked onchange="toggleAll(this.checked)">выбрать все</label><button class="p" id="go" onclick="runSel()">▶ Запустить выбранные</button></span></div>
 <div id="items"></div></section>
 
+<section><h2>👁 Что видит программа</h2><p class="h">Живой снимок страницы Flow, шаги последней генерации и предупреждения.</p>
+<div id="limitBanner" class="warn" style="display:none;padding:10px;border:1px solid var(--er);border-radius:8px;margin-bottom:8px">⚠ Похоже, закончился дневной лимит аккаунта. Переключите аккаунт (блок «Подготовка») и запустите снова — готовые слоты пропустятся.</div>
+<div id="warns" style="margin-bottom:8px"></div>
+<img id="live" alt="" style="width:100%;border:1px solid var(--ln);border-radius:8px;background:#000;min-height:120px;cursor:zoom-in" onclick="zoom(this.src)"><div class="h" id="liveInfo" style="margin-top:4px"></div>
+<label class="l">Шаги последней генерации</label><div id="steps"></div></section>
+
 <section><h2>Что происходит сейчас</h2><div id="log"></div></section>
 </main><div id="lb" onclick="this.style.display='none'"><img></div>
 <script>
@@ -78,7 +84,19 @@ async function accAct(act,name){name=name||$('acc').value;if(act==='remove'&&!co
 async function accNew(){const n=prompt('Название аккаунта (например, почта или «второй»):');if(n)accAct('add',n.trim())}
 function toggleAll(v){sel=new Set(v?S.items.map(i=>i.name):[]);render()}
 function runSel(){const names=[...sel];if(!names.length)return alert('Отметьте хотя бы один товар');start('run',{items:names.join('|')})}
+let liveBusy=false;
+function tickLive(){if(document.hidden||liveBusy||!S||!S.chromeUp)return;liveBusy=true;$('live').src='/api/screen.jpg?t='+Date.now()}
+$('live').onload=()=>{liveBusy=false;$('liveInfo').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU')};
+$('live').onerror=()=>{liveBusy=false;$('liveInfo').textContent=(S&&S.chromeUp)?'Не удалось получить снимок':'Chrome не открыт'};
+setInterval(tickLive,2000);
+async function loadSteps(){try{const g=await (await fetch('/api/steps')).json();const el=$('steps');el.innerHTML='';
+ g.forEach((d,gi)=>{const h=document.createElement('div');h.className='mu';h.style.cssText='font-size:12px;margin:6px 0 2px';h.textContent=d.key.replace('__',' → ');el.append(h);
+  const w=document.createElement('div');w.className='th';d.files.forEach(f=>{const fg=document.createElement('figure');fg.style.margin=0;const i=img(F('live/steps/'+d.key,f));i.style.height='80px';
+   const c=document.createElement('div');c.className='mu';c.style.cssText='font-size:11px;text-align:center';c.textContent=f.replace(/^\d+-/,'').replace('.jpg','');fg.append(i,c);w.append(fg)});el.append(w)});
+ if(!g.length)el.innerHTML='<span class="mu">Появятся во время генерации.</span>'}catch{}}
 function renderTop(){
+ $('limitBanner').style.display=S.prog.limit?'block':'none';
+ const wl=$('warns');wl.innerHTML='';(S.prog.warnings||[]).slice(-6).reverse().forEach(w=>{const d=document.createElement('div');d.className='warn';d.style.margin='2px 0';d.textContent=w.t+'  ⚠ '+w.text;wl.append(d)});
  const p=S.prog,tot=p.total||0,pc=(n)=>tot?n/tot*100+'%':'0';
  $('b1').style.width=pc(p.done+p.skipped);$('b2').style.width=pc(p.failed);
  $('pill').textContent=S.running?'Работает: '+({login:'вход',inspect:'проверка',run:'генерация'}[S.mode]||S.mode):'Свободно';$('pill').className='pill'+(S.running?' run':'');
@@ -120,6 +138,8 @@ document.addEventListener('paste',async(e)=>{if(!hov||editing||document.activeEl
  const ext=f.type.split('/')[1]||'png';await api('upload',{dir:hov.foundationDir,name:(f.name&&f.name!=='image.png'?f.name:'pasted_'+Date.now()+'.'+ext),replace:1},f);load()});
 const L=$('log'),ev=new EventSource('/api/events');
 ev.onmessage=(m)=>{const e=JSON.parse(m.data),d=document.createElement('div');d.className=e.kind;d.textContent=e.t+'  '+e.line;L.append(d);L.scrollTop=L.scrollHeight};
+ev.addEventListener('step',()=>loadSteps());
+loadSteps();
 ev.addEventListener('status',(m)=>{const d=JSON.parse(m.data);if(S){S.running=d.running;S.mode=d.mode;S.prog=d.prog}load()});
 load();setInterval(()=>{if(S&&S.running)load()},4000);
 </script></body></html>

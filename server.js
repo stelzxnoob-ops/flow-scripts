@@ -7,9 +7,9 @@ const PORT = process.env.PORT || 3030;
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').trim();
 const inside = (base, p) => { const f = path.resolve(p); return f === base || f.startsWith(base + path.sep) ? f : null; };
-const projRel = (rel) => { const f = path.resolve(ROOT, rel); const top = path.relative(ROOT, f).split(path.sep)[0]; return f.startsWith(ROOT + path.sep) && ['output', 'foundation', 'input'].includes(top) ? f : null; };
+const projRel = (rel) => { const f = path.resolve(ROOT, rel); const top = path.relative(ROOT, f).split(path.sep)[0]; return f.startsWith(ROOT + path.sep) && ['output', 'foundation', 'input', 'live'].includes(top) ? f : null; };
 
-let child = null, mode = null, log = [], prog = { total: 0, done: 0, failed: 0, skipped: 0, current: null };
+let child = null, mode = null, log = [], prog = { total: 0, done: 0, failed: 0, skipped: 0, current: null, warnings: [], limit: false };
 const clients = new Set();
 const send = (ev, o) => { for (const c of clients) c.write((ev ? `event: ${ev}\n` : '') + `data: ${JSON.stringify(o)}\n\n`); };
 function push(line, kind = 'log') { const e = { t: new Date().toLocaleTimeString('ru-RU'), line, kind }; log.push(e); if (log.length > 800) log.shift(); send('', e); }
@@ -18,6 +18,9 @@ const status = () => send('status', { running: !!child, mode, prog });
 function onLine(l) {
   let m;
   if ((m = l.match(/^@@TOTAL (\d+)/))) { prog.total = +m[1]; return true; }
+  if ((m = l.match(/^@@WARN (.+)$/))) { prog.warnings.push({ t: new Date().toLocaleTimeString('ru-RU'), text: m[1] }); if (prog.warnings.length > 20) prog.warnings.shift(); push('⚠ ' + m[1], 'err'); status(); return true; }
+  if (l.startsWith('@@LIMIT')) { prog.limit = true; status(); return true; }
+  if (l.startsWith('@@STEP ')) { send('step', {}); return true; }
   if ((m = l.match(/^@@(START|DONE|FAIL|SKIP) (.+)\|([\w-]+)(?:#(\d+))?$/))) {
     const [, k, item, slot, cnt] = m;
     if (k === 'DONE' && cnt) L.addUsage(L.activeAccount(), +cnt);
@@ -28,7 +31,7 @@ function onLine(l) {
 }
 function start(m, args) {
   if (child) return 'Уже запущено: ' + mode;
-  mode = m; log = []; prog = { total: 0, done: 0, failed: 0, skipped: 0, current: null };
+  mode = m; log = []; prog = { total: 0, done: 0, failed: 0, skipped: 0, current: null, warnings: [], limit: false };
   push('Запуск: node run.js ' + args.join(' '), 'sys');
   child = spawn(process.execPath, ['run.js', ...args], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'] });
   const onData = (k) => (b) => String(b).split(/\r?\n/).filter(Boolean).forEach((l) => { if (!onLine(l)) push(l, /ОШИБКА|Error/.test(l) ? 'err' : k); });
@@ -54,6 +57,28 @@ const json = (res, o, code = 200) => { res.writeHead(code, { 'Content-Type': 'ap
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 const serve = (res, f) => { if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res); };
 
+// Живой снимок вкладки Flow: напрямую через CDP (не мешает работе скрипта)
+let shotBusy = false;
+async function liveShot() {
+  if (shotBusy) return null; shotBusy = true;
+  try {
+    const list = await (await fetch(`http://127.0.0.1:${C.PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
+    const pages = list.filter((t) => t.type === 'page');
+    const t = pages.find((p) => /(labs|flow)\.google/.test(p.url) && /\/project\//.test(p.url)) || pages.find((p) => /(labs|flow)\.google/.test(p.url)) || pages[0];
+    if (!t) return null;
+    return await new Promise((ok) => {
+      const ws = new WebSocket(t.webSocketDebuggerUrl); const to = setTimeout(() => { try { ws.close(); } catch {} ok(null); }, 5000);
+      ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Page.captureScreenshot', params: { format: 'jpeg', quality: 50 } }));
+      ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id === 1) { clearTimeout(to); ws.close(); ok(m.result ? Buffer.from(m.result.data, 'base64') : null); } };
+      ws.onerror = () => { clearTimeout(to); ok(null); };
+    });
+  } catch { return null; } finally { shotBusy = false; }
+}
+function stepsList() {
+  const base = path.join(ROOT, 'live', 'steps'); if (!fs.existsSync(base)) return [];
+  return ls(base).map((d) => ({ key: d, t: fs.statSync(path.join(base, d)).mtimeMs, files: ls(path.join(base, d)).filter((f) => /\.jpg$/.test(f)) })).sort((a, b) => b.t - a.t).slice(0, 3);
+}
+
 function pickFolder(cb) { // системное окно выбора папки
   const done = (e, out) => cb(e ? null : String(out).trim() || null);
   if (process.platform === 'win32') execFile('powershell', ['-NoProfile', '-STA', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; $f=New-Object System.Windows.Forms.FolderBrowserDialog; $f.TopMost=$true; if($f.ShowDialog() -eq "OK"){$f.SelectedPath}'], done);
@@ -72,6 +97,8 @@ http.createServer(async (req, res) => {
       log.forEach((e) => res.write(`data: ${JSON.stringify(e)}\n\n`)); clients.add(res); status(); return req.on('close', () => clients.delete(res));
     }
     if (u.pathname.startsWith('/files/')) return serve(res, projRel(decodeURIComponent(u.pathname.slice(7))));
+    if (u.pathname === '/api/screen.jpg') { const b = await liveShot(); if (!b) { res.writeHead(503); return res.end(); } res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); return res.end(b); }
+    if (u.pathname === '/api/steps') return json(res, stepsList());
     if (u.pathname === '/inspect.png') return serve(res, path.join(ROOT, 'inspect.png'));
     if (u.pathname === '/pimg') return serve(res, inside(L.productsDir(), path.join(L.productsDir(), q('p') || '')));
     if (req.method !== 'POST') { res.writeHead(404); return res.end(); }
