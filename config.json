@@ -1,8 +1,8 @@
 {
-  "flowUrl": "http://localhost:4000/index.html",
+  "flowUrl": "https://labs.google/fx/tools/flow",
   "chromePort": 9333,
-  "waitSeconds": 45,
-  "pauseBetweenSlotsSec": 1,
+  "waitSeconds": 240,
+  "pauseBetweenSlotsSec": 5,
   "slots": [
     {
       "name": "1-hanger",
@@ -57,5 +57,5 @@
       "img"
     ]
   },
-  "pageMatch": "localhost:4000"
+  "pageMatch": "(labs|flow)\\.google"
 }
