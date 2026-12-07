@@ -39,10 +39,13 @@
       "button.add-menu-trigger"
     ],
     "uploadItem": [
+      "[role='dialog'] :text-is('Загрузить')",
       "[role='menuitem']:has-text('Загрузить')",
       "button:has-text('Загрузить')",
+      ":text-is('Загрузить')",
       "[role='menuitem']:has-text('Upload')",
-      "button:has-text('Upload')"
+      "button:has-text('Upload')",
+      ":text-is('Upload')"
     ],
     "generateBtn": [
       "button[aria-label='Начать генерацию']",

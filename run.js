@@ -53,7 +53,8 @@ async function uploadRefs(page, list) {
   if (!item) { await page.screenshot({ path: path.join(ROOT, 'inspect_menu.png') }).catch(() => {}); throw new Error('Не нашёл пункт «Загрузить» в меню «+» (selectors.uploadItem). Снимок меню: inspect_menu.png'); }
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), item.click()]);
   await chooser.setFiles(list);
-  return wait();
+  await wait();
+  if (await page.locator("[role='dialog']").first().isVisible().catch(() => false)) { await page.keyboard.press('Escape'); await sleep(800); } // закрыть окно загрузки, если осталось
 }
 
 async function generate(page, prompt, refs, outBase) {
