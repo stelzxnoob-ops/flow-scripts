@@ -41,6 +41,9 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mu);font-size:13px}la
 <main>
 <section><h2><em>⚙</em>Подготовка (один раз)</h2><p class="h">Откроется Chrome с вашим профилем программы. Войдите в Google (один раз, вход запоминается) и откройте Flow. Эту панель можно держать справа: нажмите значок расширения «Flow Batch» рядом с адресной строкой.</p>
 <div class="row"><button class="p" onclick="start('login')">Открыть Chrome с панелью</button><span id="loginInfo" class="mu"></span></div>
+<div class="row" style="margin-top:10px"><b>Аккаунт Google:</b><select id="acc" style="font:inherit;padding:6px;border-radius:8px;background:var(--bg);color:var(--tx);border:1px solid var(--ln)"></select>
+<button onclick="accAct('switch')">Переключить</button><button onclick="accNew()">+ Добавить аккаунт</button><button class="d" onclick="accAct('remove')">Удалить</button></div>
+<p class="h" style="margin-top:6px">У каждого аккаунта свой профиль Chrome и свой вход. Счётчик «сегодня» — по нашему подсчёту сохранённых изображений, это не официальные данные Google. Бесплатный лимит на аккаунт по данным из интернета: Nano Banana Pro — около 20 изображений в день, Nano Banana 2.1/2 Lite — около 400 в день суммарно (не проверено по официальной странице; Google может изменить).</p>
 <details><summary>Для настройки (нужно один раз, помогает мне подогнать селекторы)</summary><p class="h" style="margin-top:8px">Откройте во Flow экран создания картинки, нажмите «продолжить» — появятся inspect.json и inspect.png в папке программы.</p>
 <div class="row"><button onclick="start('inspect')">Проверить страницу Flow</button><button id="enter" onclick="api('enter')" style="display:none">Экран Flow открыт — продолжить</button></div></details></section><section><h2><em>1</em>Папка с товарами</h2><p class="h">Каждое фото в папке = один товар. 10 фото → 30 генераций.</p>
 <div class="row"><input type="text" id="folder" placeholder="Вставьте путь к папке, например C:\Товары" style="flex:1;min-width:260px"><button onclick="setFolder()">Применить</button><button class="p" onclick="pick()">Выбрать папку…</button><button onclick="api('open',{what:'products'})">Открыть</button></div>
@@ -70,6 +73,9 @@ function dz(text,onFiles){const d=document.createElement('div');d.className='dro
 async function savePrompt(k,b){await api('prompt',{name:k},document.getElementById('p_'+k).value);editing=false;b.textContent='Сохранено ✓';setTimeout(()=>b.textContent='Сохранить',1500);load()}
 async function setFolder(){await api('set-folder',{path:$('folder').value});selInit=false;load()}
 async function pick(){await api('pick-folder');selInit=false;load()}
+async function accAct(act,name){name=name||$('acc').value;if(act==='remove'&&!confirm('Удалить аккаунт «'+name+'» и его профиль Chrome (вход пропадёт)?'))return;
+ $('acc').disabled=true;await api('account',{act,name});$('acc').disabled=false;load()}
+async function accNew(){const n=prompt('Название аккаунта (например, почта или «второй»):');if(n)accAct('add',n.trim())}
 function toggleAll(v){sel=new Set(v?S.items.map(i=>i.name):[]);render()}
 function runSel(){const names=[...sel];if(!names.length)return alert('Отметьте хотя бы один товар');start('run',{items:names.join('|')})}
 function renderTop(){
@@ -78,6 +84,7 @@ function renderTop(){
  $('pill').textContent=S.running?'Работает: '+({login:'вход',inspect:'проверка',run:'генерация'}[S.mode]||S.mode):'Свободно';$('pill').className='pill'+(S.running?' run':'');
  $('ptxt').textContent=S.mode==='run'&&tot?`Сделано ${p.done+p.skipped} из ${tot}`+(p.failed?`, ошибок ${p.failed}`:'')+(p.current?` · сейчас: ${p.current.item} → ${LBL[p.current.slot]}`:''):'';
  $('stop').disabled=!S.running;$('enter').style.display=S.running&&S.mode==='inspect'?'':'none';$('go').disabled=S.running;
+ const ac=$('acc');if(document.activeElement!==ac){ac.innerHTML='';S.accounts.forEach(a=>{const o=document.createElement('option');o.value=a.name;o.textContent=`${a.name} — сегодня: ${a.today} изобр.`;if(a.name===S.account)o.selected=true;ac.append(o)})}
  $('loginInfo').textContent=S.chromeUp?'✓ Chrome открыт':(S.loggedIn?'Chrome закрыт (вход сохранён)':'Chrome ещё не открывали')}
 function render(){renderTop();
  const mp=S.prompts.master,pm=$('p_master');if(!pm.dataset.i){pm.dataset.i=1;pm.oninput=()=>editing=true}

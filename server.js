@@ -18,8 +18,9 @@ const status = () => send('status', { running: !!child, mode, prog });
 function onLine(l) {
   let m;
   if ((m = l.match(/^@@TOTAL (\d+)/))) { prog.total = +m[1]; return true; }
-  if ((m = l.match(/^@@(START|DONE|FAIL|SKIP) (.+)\|(.+)$/))) {
-    const [, k, item, slot] = m;
+  if ((m = l.match(/^@@(START|DONE|FAIL|SKIP) (.+)\|([\w-]+)(?:#(\d+))?$/))) {
+    const [, k, item, slot, cnt] = m;
+    if (k === 'DONE' && cnt) L.addUsage(L.activeAccount(), +cnt);
     if (k === 'START') prog.current = { item, slot }; else { prog.current = null; if (k === 'DONE') prog.done++; else if (k === 'FAIL') prog.failed++; else prog.skipped++; }
     status(); return true;
   }
@@ -45,7 +46,7 @@ async function state() {
     return { name: it.name, photos: it.photos.map((p) => path.relative(pdir, p)), outputs: Object.fromEntries(cfg.slots.map((s) => [s.name, { files: out.filter((f) => f.startsWith(s.name + '_') && !f.includes('_error')), error: out.includes(s.name + '_error.png') }])) };
   });
   const prompts = { master: fs.readFileSync(path.join(ROOT, cfg.masterPromptFile), 'utf8'), ...Object.fromEntries(cfg.slots.map((s) => [s.name, fs.readFileSync(path.join(ROOT, s.promptFile), 'utf8')])) };
-  return { running: !!child, mode, prog, slots, items, prompts, productsDir: pdir, defaultDir: !st.productsDir, dirExists: fs.existsSync(pdir), loggedIn: fs.existsSync(path.join(ROOT, 'profile')), chromeUp: await C.chromeUp() };
+  return { running: !!child, mode, prog, slots, items, prompts, productsDir: pdir, defaultDir: !st.productsDir, dirExists: fs.existsSync(pdir), loggedIn: fs.existsSync(L.profileDir()), chromeUp: await C.chromeUp(), accounts: L.accounts().map((n) => ({ name: n, today: L.usageToday(n) })), account: L.activeAccount() };
 }
 
 const body = (req) => new Promise((ok) => { const c = []; req.on('data', (b) => c.push(b)); req.on('end', () => ok(Buffer.concat(c))); });
@@ -107,6 +108,19 @@ http.createServer(async (req, res) => {
           ls(path.join(ROOT, 'output', n)).filter((f) => f.startsWith(s.name + '_')).forEach((f) => fs.rmSync(path.join(ROOT, 'output', n, f)));
       } else return json(res, { error: 'неизвестный режим' }, 400);
       const err = start(m, args); return json(res, err ? { error: err } : { ok: true }, err ? 409 : 200);
+    }
+    if (u.pathname === '/api/account') { // add | switch | remove
+      if (child) return json(res, { error: 'Дождитесь окончания текущей задачи или остановите её.' }, 409);
+      const act = q('act'), name = L.safe(q('name')); const st = L.loadSettings(), list = L.accounts();
+      if (!name) return json(res, { error: 'пустое имя' }, 400);
+      if (act === 'add') { if (list.includes(name)) return json(res, { error: 'Такой аккаунт уже есть' }, 400); L.saveSettings({ ...st, accounts: [...list, name], activeAccount: name }); }
+      else if (act === 'switch') { if (!list.includes(name)) return json(res, { error: 'нет такого аккаунта' }, 400); L.saveSettings({ ...st, accounts: list, activeAccount: name }); }
+      else if (act === 'remove') { if (list.length < 2) return json(res, { error: 'Нельзя удалить последний аккаунт' }, 400);
+        await C.closeChrome(); const rest = list.filter((x) => x !== name); L.saveSettings({ ...st, accounts: rest, activeAccount: rest[0] }); fs.rmSync(L.profileDir(name), { recursive: true, force: true }); return json(res, { ok: true }); }
+      else return json(res, { error: 'неизвестное действие' }, 400);
+      await C.closeChrome(); // профиль другой — перезапускаем Chrome
+      try { await C.ensureChrome((m) => push(m, 'sys')); } catch (e) { return json(res, { error: e.message }, 500); }
+      return json(res, { ok: true });
     }
     if (u.pathname === '/api/enter') { if (child) child.stdin.write('\n'); return json(res, { ok: true }); }
     if (u.pathname === '/api/stop') { if (child) child.kill(); return json(res, { ok: true }); }

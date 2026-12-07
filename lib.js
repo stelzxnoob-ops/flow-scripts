@@ -17,4 +17,13 @@ function listItems() {
   }
   return out;
 }
-module.exports = { ROOT, IMG, loadSettings, saveSettings, productsDir, ls, imgs, listItems };
+const safe = (s) => String(s || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').trim();
+const accounts = () => { const a = loadSettings().accounts; return a && a.length ? a : ['Основной']; };
+const activeAccount = () => { const s = loadSettings(), a = accounts(); return a.includes(s.activeAccount) ? s.activeAccount : a[0]; };
+const profileDir = (name) => path.join(ROOT, 'profiles', safe(name || activeAccount()));
+const USAGE = path.join(ROOT, 'usage.json');
+const today = () => new Date().toLocaleDateString('sv-SE');
+const usage = () => { try { return JSON.parse(fs.readFileSync(USAGE, 'utf8')); } catch { return {}; } };
+const addUsage = (acc, n) => { const u = usage(); u[acc] = u[acc] || {}; u[acc][today()] = (u[acc][today()] || 0) + n; fs.writeFileSync(USAGE, JSON.stringify(u, null, 1)); };
+const usageToday = (acc) => (usage()[acc] || {})[today()] || 0;
+module.exports = { safe, accounts, activeAccount, profileDir, addUsage, usageToday, ROOT, IMG, loadSettings, saveSettings, productsDir, ls, imgs, listItems };

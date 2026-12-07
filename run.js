@@ -122,7 +122,7 @@ async function generate(page, prompt, refs, outBase) {
       try {
         if (cfg.selectors.newProject.length) { const np = await first(page, cfg.selectors.newProject, { timeout: 1500 }); if (np) { await np.click(); await sleep(2500); } }
         const n = await generate(page, prompt, refs, path.join(outDir, slot.name));
-        console.log(`   готово, вариантов: ${n}`); console.log(`@@DONE ${item.name}|${slot.name}`);
+        console.log(`   готово, вариантов: ${n}`); console.log(`@@DONE ${item.name}|${slot.name}#${n}`);
       } catch (e) { console.log('ОШИБКА: ' + e.message); console.log(`@@FAIL ${item.name}|${slot.name}`); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
       await sleep(cfg.pauseBetweenSlotsSec * 1000);
     }
