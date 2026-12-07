@@ -41,6 +41,15 @@ async function save(page, url, file) {
   } catch { const r = await page.context().request.get(url); fs.writeFileSync(file, await r.body()); }
 }
 
+async function closeOverlays(page) { // закрыть открытые меню/окна, которые перекрывают страницу
+  for (let i = 0; i < 4; i++) {
+    const bd = page.locator('.cdk-overlay-backdrop-showing, .cdk-overlay-backdrop.cdk-overlay-dark-backdrop').first();
+    if (!(await bd.isVisible().catch(() => false))) return;
+    await page.keyboard.press('Escape'); await sleep(700);
+    if (i === 2 && await bd.isVisible().catch(() => false)) await bd.click({ position: { x: 5, y: 5 }, force: true }).catch(() => {});
+  }
+}
+
 async function uploadRefs(page, list) {
   if (!list.length) return;
   const wait = () => sleep(4000 + list.length * 1500); // дать картинкам загрузиться
@@ -54,10 +63,12 @@ async function uploadRefs(page, list) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), item.click()]);
   await chooser.setFiles(list);
   await wait();
-  if (await page.locator("[role='dialog']").first().isVisible().catch(() => false)) { await page.keyboard.press('Escape'); await sleep(800); } // закрыть окно загрузки, если осталось
+  await page.screenshot({ path: path.join(ROOT, 'inspect_after_upload.png') }).catch(() => {}); // для диагностики: что видно после загрузки
+  await closeOverlays(page);
 }
 
 async function generate(page, prompt, refs, outBase) {
+  await closeOverlays(page);
   await uploadRefs(page, refs);
   const before = new Set(await srcs(page)); // всё, что уже на странице (в т.ч. загруженные референсы), результатом не считаем
   const box = await first(page, cfg.selectors.promptBox);
@@ -121,7 +132,7 @@ async function generate(page, prompt, refs, outBase) {
   const slots = cfg.slots.filter((s) => !only || s.name === only);
   console.log(`@@TOTAL ${items.length * slots.length}`);
 
-  let fatal = false;
+  let fatal = false, fails = 0;
   for (const item of items) {
     if (fatal) break;
     const outDir = path.join(ROOT, 'output', item.name); fs.mkdirSync(outDir, { recursive: true });
@@ -135,8 +146,8 @@ async function generate(page, prompt, refs, outBase) {
       try {
         if (cfg.selectors.newProject.length) { const np = await first(page, cfg.selectors.newProject, { timeout: 1500 }); if (np) { await np.click(); await sleep(2500); } }
         const n = await generate(page, prompt, refs, path.join(outDir, slot.name));
-        console.log(`   готово, вариантов: ${n}`); console.log(`@@DONE ${item.name}|${slot.name}#${n}`);
-      } catch (e) { console.log('ОШИБКА: ' + e.message); if (/^Не нашёл/.test(e.message)) fatal = true; console.log(`@@FAIL ${item.name}|${slot.name}`); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
+        console.log(`   готово, вариантов: ${n}`); fails = 0; console.log(`@@DONE ${item.name}|${slot.name}#${n}`);
+      } catch (e) { console.log('ОШИБКА: ' + e.message); if (/^Не нашёл/.test(e.message) || ++fails >= 2) fatal = true; console.log(`@@FAIL ${item.name}|${slot.name}`); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
       await sleep(cfg.pauseBetweenSlotsSec * 1000);
     }
   }
