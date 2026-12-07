@@ -72,6 +72,7 @@ http.createServer(async (req, res) => {
       log.forEach((e) => res.write(`data: ${JSON.stringify(e)}\n\n`)); clients.add(res); status(); return req.on('close', () => clients.delete(res));
     }
     if (u.pathname.startsWith('/files/')) return serve(res, projRel(decodeURIComponent(u.pathname.slice(7))));
+    if (u.pathname === '/inspect.png') return serve(res, path.join(ROOT, 'inspect.png'));
     if (u.pathname === '/pimg') return serve(res, inside(L.productsDir(), path.join(L.productsDir(), q('p') || '')));
     if (req.method !== 'POST') { res.writeHead(404); return res.end(); }
     const b = await body(req);
@@ -97,7 +98,7 @@ http.createServer(async (req, res) => {
       L.saveSettings({ ...L.loadSettings(), productsDir: p }); return json(res, { ok: true });
     }
     if (u.pathname === '/api/pick-folder') return pickFolder((p) => { if (p) L.saveSettings({ ...L.loadSettings(), productsDir: p }); json(res, p ? { ok: true } : { error: 'Окно выбора папки не сработало. Вставьте путь к папке вручную.' }, p ? 200 : 500); });
-    if (u.pathname === '/api/open') { const w = q('what'); openFolder(w === 'products' ? L.productsDir() : path.join(ROOT, 'output')); return json(res, { ok: true }); }
+    if (u.pathname === '/api/open') { const w = q('what'); openFolder(w === 'products' ? L.productsDir() : w === 'root' ? ROOT : path.join(ROOT, 'output')); return json(res, { ok: true }); }
     if (u.pathname === '/api/start') {
       const m = q('mode'); let args = [];
       if (m === 'login') args = ['--login']; else if (m === 'inspect') args = ['--inspect'];

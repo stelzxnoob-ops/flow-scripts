@@ -93,8 +93,13 @@ async function generate(page, prompt, refs, outBase) {
     console.log('Откройте в Flow экран создания картинки (с полем промпта), затем нажмите Enter здесь.');
     await new Promise((r) => process.stdin.once('data', r));
     const info = await page.evaluate(() => {
-      const d = (e) => ({ tag: e.tagName.toLowerCase(), text: (e.innerText || '').trim().slice(0, 40), aria: e.getAttribute('aria-label'), type: e.getAttribute('type'), role: e.getAttribute('role') });
-      return { buttons: [...document.querySelectorAll('button,[role=button]')].map(d), inputs: [...document.querySelectorAll('input,textarea,[contenteditable=true],[role=textbox]')].map(d) };
+      const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+      const d = (e) => ({ tag: e.tagName.toLowerCase(), text: (e.innerText || '').trim().slice(0, 40), aria: e.getAttribute('aria-label'), type: e.getAttribute('type'), role: e.getAttribute('role'),
+        id: e.id || null, cls: (e.getAttribute('class') || '').slice(0, 80), ph: e.getAttribute('placeholder'), testid: e.getAttribute('data-testid'), visible: vis(e), html: e.outerHTML.slice(0, 160) });
+      return { url: location.href, title: document.title,
+        buttons: [...document.querySelectorAll('button,[role=button]')].map(d),
+        inputs: [...document.querySelectorAll('input,textarea,[contenteditable=true],[role=textbox]')].map(d),
+        imgs: [...document.querySelectorAll('img')].filter((i) => i.naturalWidth > 100).slice(0, 30).map((i) => ({ w: i.naturalWidth, h: i.naturalHeight, cls: (i.className || '').toString().slice(0, 60), src: (i.src || '').slice(0, 60) })) };
     });
     fs.writeFileSync(path.join(ROOT, 'inspect.json'), JSON.stringify(info, null, 1));
     await page.screenshot({ path: path.join(ROOT, 'inspect.png') });
@@ -111,9 +116,12 @@ async function generate(page, prompt, refs, outBase) {
   const slots = cfg.slots.filter((s) => !only || s.name === only);
   console.log(`@@TOTAL ${items.length * slots.length}`);
 
+  let fatal = false;
   for (const item of items) {
+    if (fatal) break;
     const outDir = path.join(ROOT, 'output', item.name); fs.mkdirSync(outDir, { recursive: true });
     for (const slot of slots) {
+      if (fatal) break;
       if (fs.readdirSync(outDir).some((f) => f.startsWith(slot.name + '_') && !f.includes('_error'))) { console.log(`[${item.name}] ${slot.name}: уже есть, пропускаю`); console.log(`@@SKIP ${item.name}|${slot.name}`); continue; }
       const prompt = [master, read(slot.promptFile)].filter(Boolean).join('\n\n');
       const refs = [...files(path.join(ROOT, slot.foundationDir)), ...(slot.withProduct ? item.photos : [])];
@@ -123,10 +131,11 @@ async function generate(page, prompt, refs, outBase) {
         if (cfg.selectors.newProject.length) { const np = await first(page, cfg.selectors.newProject, { timeout: 1500 }); if (np) { await np.click(); await sleep(2500); } }
         const n = await generate(page, prompt, refs, path.join(outDir, slot.name));
         console.log(`   готово, вариантов: ${n}`); console.log(`@@DONE ${item.name}|${slot.name}#${n}`);
-      } catch (e) { console.log('ОШИБКА: ' + e.message); console.log(`@@FAIL ${item.name}|${slot.name}`); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
+      } catch (e) { console.log('ОШИБКА: ' + e.message); if (/^Не нашёл/.test(e.message)) fatal = true; console.log(`@@FAIL ${item.name}|${slot.name}`); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
       await sleep(cfg.pauseBetweenSlotsSec * 1000);
     }
   }
-  console.log('Всё. Результаты в output/.');
+  if (fatal) console.log('Остановлено: не найден элемент на странице Flow. Нужна настройка селекторов (Подготовка → Проверить страницу Flow).');
+  else console.log('Всё. Результаты в output/.');
   await browser.close();
 })().catch((e) => { console.log('ОШИБКА: ' + String(e.message).split('\n')[0]); process.exit(1); });
