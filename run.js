@@ -32,29 +32,33 @@ async function srcs(page) {
 }
 
 async function save(page, url, file) {
-  const b64 = await page.evaluate(async (u) => {
-    const r = await fetch(u); const b = await r.blob();
-    return await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result.split(',')[1]); f.readAsDataURL(b); });
-  }, url);
-  fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+  try {
+    const b64 = await page.evaluate(async (u) => {
+      const r = await fetch(u); if (!r.ok) throw new Error('http ' + r.status); const b = await r.blob();
+      return await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result.split(',')[1]); f.readAsDataURL(b); });
+    }, url);
+    fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+  } catch { const r = await page.context().request.get(url); fs.writeFileSync(file, await r.body()); }
 }
 
 async function uploadRefs(page, list) {
   if (!list.length) return;
-  let input = await first(page, cfg.selectors.fileInput, { timeout: 1500, visible: false });
-  if (!input) {
-    const btn = await first(page, cfg.selectors.uploadBtn);
-    if (btn) await btn.click();
-    input = await first(page, cfg.selectors.fileInput, { timeout: 4000, visible: false });
-  }
-  if (!input) throw new Error('Не нашёл поле загрузки файлов. Запустите: node run.js --inspect и поправьте selectors.fileInput/uploadBtn.');
-  await input.setInputFiles(list);
-  await sleep(4000 + list.length * 1500); // дать картинкам загрузиться
+  const wait = () => sleep(4000 + list.length * 1500); // дать картинкам загрузиться
+  const input = await first(page, cfg.selectors.fileInput, { timeout: 1000, visible: false });
+  if (input) { await input.setInputFiles(list); return wait(); }
+  const add = await first(page, cfg.selectors.promptAddBtn);
+  if (!add) throw new Error('Не нашёл кнопку «+» в окне запроса (selectors.promptAddBtn).');
+  await add.click();
+  const item = await first(page, cfg.selectors.uploadItem, { timeout: 3000 });
+  if (!item) { await page.screenshot({ path: path.join(ROOT, 'inspect_menu.png') }).catch(() => {}); throw new Error('Не нашёл пункт «Загрузить» в меню «+» (selectors.uploadItem). Снимок меню: inspect_menu.png'); }
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), item.click()]);
+  await chooser.setFiles(list);
+  return wait();
 }
 
 async function generate(page, prompt, refs, outBase) {
-  const before = new Set(await srcs(page));
   await uploadRefs(page, refs);
+  const before = new Set(await srcs(page)); // всё, что уже на странице (в т.ч. загруженные референсы), результатом не считаем
   const box = await first(page, cfg.selectors.promptBox);
   if (!box) throw new Error('Не нашёл поле промпта (selectors.promptBox).');
   await box.click();
@@ -84,8 +88,8 @@ async function generate(page, prompt, refs, outBase) {
   if (flag('--login')) { console.log('Chrome открыт. Войдите в Google в этом окне и откройте Flow. Панель программы: значок расширения справа от адресной строки.'); return; }
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + PORT);
   const ctx = browser.contexts()[0];
-  const isFlow = (p) => /labs\.google/.test(p.url());
-  let page = ctx.pages().find(isFlow);
+  const isFlow = (p) => /(labs|flow)\.google/.test(p.url());
+  let page = ctx.pages().find((p) => isFlow(p) && /\/project\//.test(p.url())) || ctx.pages().find(isFlow);
   if (!page) { page = await ctx.newPage(); await page.goto(cfg.flowUrl); }
   await page.bringToFront();
 
@@ -94,8 +98,8 @@ async function generate(page, prompt, refs, outBase) {
     await new Promise((r) => process.stdin.once('data', r));
     const info = await page.evaluate(() => {
       const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
-      const d = (e) => ({ tag: e.tagName.toLowerCase(), text: (e.innerText || '').trim().slice(0, 40), aria: e.getAttribute('aria-label'), type: e.getAttribute('type'), role: e.getAttribute('role'),
-        id: e.id || null, cls: (e.getAttribute('class') || '').slice(0, 80), ph: e.getAttribute('placeholder'), testid: e.getAttribute('data-testid'), visible: vis(e), html: e.outerHTML.slice(0, 160) });
+      const d = (e) => ({ tag: e.tagName.toLowerCase(), text: (e.innerText || '').trim().slice(0, 40), aria: (e.getAttribute('aria-label') || '').includes('@') ? '[скрыто]' : e.getAttribute('aria-label'), type: e.getAttribute('type'), role: e.getAttribute('role'),
+        id: e.id || null, cls: (e.getAttribute('class') || '').slice(0, 80), ph: e.getAttribute('placeholder'), testid: e.getAttribute('data-testid'), visible: vis(e), html: e.outerHTML.includes('@') ? '' : e.outerHTML.slice(0, 160) });
       return { url: location.href, title: document.title,
         buttons: [...document.querySelectorAll('button,[role=button]')].map(d),
         inputs: [...document.querySelectorAll('input,textarea,[contenteditable=true],[role=textbox]')].map(d),

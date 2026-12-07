@@ -4,17 +4,54 @@
   "waitSeconds": 240,
   "pauseBetweenSlotsSec": 5,
   "slots": [
-    { "name": "1-hanger",  "promptFile": "prompts/slot1.txt", "foundationDir": "foundation/slot1", "withProduct": true },
-    { "name": "2-floor",   "promptFile": "prompts/slot2.txt", "foundationDir": "foundation/slot2", "withProduct": true },
-    { "name": "3-onme",    "promptFile": "prompts/slot3.txt", "foundationDir": "foundation/slot3", "withProduct": true }
+    {
+      "name": "1-hanger",
+      "promptFile": "prompts/slot1.txt",
+      "foundationDir": "foundation/slot1",
+      "withProduct": true
+    },
+    {
+      "name": "2-floor",
+      "promptFile": "prompts/slot2.txt",
+      "foundationDir": "foundation/slot2",
+      "withProduct": true
+    },
+    {
+      "name": "3-onme",
+      "promptFile": "prompts/slot3.txt",
+      "foundationDir": "foundation/slot3",
+      "withProduct": true
+    }
   ],
   "masterPromptFile": "prompts/master.txt",
   "selectors": {
-    "promptBox":  ["textarea", "[contenteditable='true']", "[role='textbox']"],
-    "fileInput":  ["input[type='file']"],
-    "uploadBtn":  ["button:has-text('Upload')", "button:has-text('Загрузить')", "button:has-text('Add')", "button:has-text('Ingredients')", "button:has-text('+')"],
-    "generateBtn":["button:has-text('Generate')", "button:has-text('Create')", "button:has-text('Создать')", "button[aria-label*='enerate']", "button:has(i:text('arrow_forward'))"],
-    "newProject": ["button:has-text('New project')", "button:has-text('Новый проект')"],
-    "resultImg":  ["main img", "img"]
+    "promptBox": [
+      "div.ProseMirror[role='textbox']",
+      "[aria-label='Что вы хотите создать?']",
+      "[role='textbox']",
+      "[contenteditable='true']"
+    ],
+    "fileInput": [
+      "input[type='file']"
+    ],
+    "promptAddBtn": [
+      "button[aria-label='Добавить ингредиенты в окно запроса']",
+      "button.add-menu-trigger"
+    ],
+    "uploadItem": [
+      "[role='menuitem']:has-text('Загрузить')",
+      "button:has-text('Загрузить')",
+      "[role='menuitem']:has-text('Upload')",
+      "button:has-text('Upload')"
+    ],
+    "generateBtn": [
+      "button[aria-label='Начать генерацию']",
+      "button.generate-icon-button",
+      "button[type='submit']"
+    ],
+    "newProject": [],
+    "resultImg": [
+      "img"
+    ]
   }
 }
