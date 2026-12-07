@@ -1,1 +1,1 @@
-(Фото 3: вещь на мне.)
+Reference image 1 is the finished example photo: the person wearing a garment. Reference image 2 is the new product. Create a new photo with the same person, pose, background and lighting as image 1, but wearing the product from image 2. Keep the product exact color, print, logo, texture and details.

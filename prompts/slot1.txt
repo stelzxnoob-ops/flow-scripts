@@ -1,1 +1,1 @@
-(Фото 1: вещь на вешалке. Например: "Same composition as the foundation photo, replace the garment with the one from the product photo...")
+Reference image 1 is the finished example photo: a garment on a hanger. Reference image 2 is the new product. Create a new photo with exactly the same composition, background, lighting and camera angle as image 1, but showing the product from image 2 on the hanger instead. Keep the product exact color, print, logo, texture and details.

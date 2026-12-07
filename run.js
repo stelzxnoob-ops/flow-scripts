@@ -1,6 +1,7 @@
 // Пакетная генерация в Google Flow. Запуск: node run.js [--login|--inspect|--only slot|--item имя]
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
+const { productsDir, listItems } = require('./lib');
 const ROOT = __dirname;
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
 const args = process.argv.slice(2);
@@ -77,6 +78,7 @@ async function generate(page, prompt, refs, outBase) {
 }
 
 (async () => {
+  if (!flag('--login') && !flag('--inspect') && !read(cfg.masterPromptFile)) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2).'); return; }
   const ctx = await chromium.launchPersistentContext(path.join(ROOT, 'profile'), {
     channel: 'chrome', headless: false, viewport: null, acceptDownloads: true,
   });
@@ -101,24 +103,27 @@ async function generate(page, prompt, refs, outBase) {
   }
 
   const master = read(cfg.masterPromptFile);
-  const only = val('--only'), onlyItem = val('--item');
-  const items = fs.readdirSync(path.join(ROOT, 'input'), { withFileTypes: true }).filter((d) => d.isDirectory() && (!onlyItem || d.name === onlyItem)).map((d) => d.name);
-  if (!items.length) console.log('В папке input/ нет подпапок с товарами.');
+  if (!master) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2) или в prompts/master.txt.'); await ctx.close(); return; }
+  const only = val('--only'), pick = val('--items') ? val('--items').split('|') : (val('--item') ? [val('--item')] : null);
+  const items = listItems().filter((it) => !pick || pick.includes(it.name));
+  console.log(`Папка товаров: ${productsDir()}`);
+  if (!items.length) console.log('В папке нет фото товаров.');
+  const slots = cfg.slots.filter((s) => !only || s.name === only);
+  console.log(`@@TOTAL ${items.length * slots.length}`);
 
   for (const item of items) {
-    const product = files(path.join(ROOT, 'input', item));
-    const outDir = path.join(ROOT, 'output', item); fs.mkdirSync(outDir, { recursive: true });
-    for (const slot of cfg.slots) {
-      if (only && slot.name !== only) continue;
-      if (fs.readdirSync(outDir).some((f) => f.startsWith(slot.name + '_'))) { console.log(`[${item}] ${slot.name}: уже есть, пропускаю`); continue; }
+    const outDir = path.join(ROOT, 'output', item.name); fs.mkdirSync(outDir, { recursive: true });
+    for (const slot of slots) {
+      if (fs.readdirSync(outDir).some((f) => f.startsWith(slot.name + '_') && !f.includes('_error'))) { console.log(`[${item.name}] ${slot.name}: уже есть, пропускаю`); console.log(`@@SKIP ${item.name}|${slot.name}`); continue; }
       const prompt = [master, read(slot.promptFile)].filter(Boolean).join('\n\n');
-      const refs = [...files(path.join(ROOT, slot.foundationDir)), ...(slot.withProduct ? product : [])];
-      console.log(`[${item}] ${slot.name}: ${refs.length} реф., генерирую...`);
+      const refs = [...files(path.join(ROOT, slot.foundationDir)), ...(slot.withProduct ? item.photos : [])];
+      console.log(`@@START ${item.name}|${slot.name}`);
+      console.log(`[${item.name}] ${slot.name}: ${refs.length} реф., генерирую...`);
       try {
         if (cfg.selectors.newProject.length) { const np = await first(page, cfg.selectors.newProject, { timeout: 1500 }); if (np) { await np.click(); await sleep(2500); } }
         const n = await generate(page, prompt, refs, path.join(outDir, slot.name));
-        console.log(`   готово, вариантов: ${n}`);
-      } catch (e) { console.log('   ОШИБКА: ' + e.message); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
+        console.log(`   готово, вариантов: ${n}`); console.log(`@@DONE ${item.name}|${slot.name}`);
+      } catch (e) { console.log('ОШИБКА: ' + e.message); console.log(`@@FAIL ${item.name}|${slot.name}`); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
       await sleep(cfg.pauseBetweenSlotsSec * 1000);
     }
   }
