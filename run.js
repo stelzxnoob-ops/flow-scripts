@@ -252,7 +252,7 @@ async function generate_(page, prompt, refs, outBase) {
             throw e;
           }
         }
-        console.log(`   готово, вариантов: ${n}`); fails = 0; console.log(`@@DONE ${item.name}|${slot.name}#${n}`);
+        fs.rmSync(path.join(outDir, slot.name + '_error.png'), { force: true }); console.log(`   готово, вариантов: ${n}`); fails = 0; console.log(`@@DONE ${item.name}|${slot.name}#${n}`);
       } catch (e) {
         console.log('ОШИБКА: ' + e.message); console.log(`@@FAIL ${item.name}|${slot.name}`);
         if (/^LIMIT/.test(e.message)) { console.log('@@LIMIT'); stop = 'Похоже, исчерпан дневной лимит этого аккаунта. Переключите аккаунт (блок «Подготовка») и запустите снова: готовые слоты пропустятся.'; fatal = true; }
