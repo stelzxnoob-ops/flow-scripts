@@ -38,23 +38,17 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mu);font-size:13px}la
 <span class="row" style="margin-left:auto"><button onclick="api('open',{what:'out'})">📂 Папка с результатами</button><button class="d" id="stop" onclick="api('stop')" disabled>■ Остановить</button></span></div>
 <div class="bar" id="bar"><i style="background:var(--ok)" id="b1"></i><i style="background:var(--er)" id="b2"></i></div></header>
 <main>
-<section><h2><em>1</em>Подключение к Flow</h2><p class="h">Один раз: войти в Google в открывшемся окне Chrome, потом закрыть окно. Вход запоминается.</p>
+<section><h2><em>⚙</em>Подготовка (один раз)</h2><p class="h">Один раз: войти в Google в открывшемся окне Chrome, потом закрыть окно. Вход запоминается.</p>
 <div class="row"><button class="p" onclick="start('login')">Войти в Google / Flow</button><span id="loginInfo" class="mu"></span></div>
 <details><summary>Для настройки (нужно один раз, помогает мне подогнать селекторы)</summary><p class="h" style="margin-top:8px">Откройте во Flow экран создания картинки, нажмите «продолжить» — появятся inspect.json и inspect.png в папке программы.</p>
-<div class="row"><button onclick="start('inspect')">Проверить страницу Flow</button><button id="enter" onclick="api('enter')" style="display:none">Экран Flow открыт — продолжить</button></div></details></section>
-
-<section><h2><em>2</em>Мастер-промпт</h2><p class="h">Общие правила для всех фото: стиль, свет, фон. К нему автоматически добавляется короткая инструкция слота.</p>
+<div class="row"><button onclick="start('inspect')">Проверить страницу Flow</button><button id="enter" onclick="api('enter')" style="display:none">Экран Flow открыт — продолжить</button></div></details></section><section><h2><em>1</em>Папка с товарами</h2><p class="h">Каждое фото в папке = один товар. 10 фото → 30 генераций.</p>
+<div class="row"><input type="text" id="folder" placeholder="Вставьте путь к папке, например C:\Товары" style="flex:1;min-width:260px"><button onclick="setFolder()">Применить</button><button class="p" onclick="pick()">Выбрать папку…</button><button onclick="api('open',{what:'products'})">Открыть</button></div>
+<div id="drop"></div><div id="fwarn" class="warn"></div></section><section><h2><em>2</em>Мастер-промпт</h2><p class="h">Общие правила для всех фото: стиль, свет, фон. К нему автоматически добавляется короткая инструкция слота.</p>
 <textarea id="p_master" placeholder="Вставьте мастер-промпт сюда"></textarea>
 <div class="row" style="margin-top:6px"><button onclick="savePrompt('master',this)">Сохранить</button><span id="mwarn" class="warn"></span></div>
-<details><summary>Инструкции для каждого слота (уже заполнены, можно менять)</summary><div id="slotPrompts"></div></details></section>
+<details><summary>Инструкции для каждого слота (уже заполнены, можно менять)</summary><div id="slotPrompts"></div></details></section><section><h2>Фундамент — готовые генерации</h2><p class="h">Вставьте по одному готовому фото (Ctrl+V, перетащить или выбрать файл). Flow сделает такое же, но с вашим товаром.</p><div class="samples" id="samples"></div></section>
 
-<section><h2><em>3</em>Готовые образцы (ваша «база»)</h2><p class="h">Одно готовое фото на каждый слот. Flow сделает такое же, но с вашим товаром.</p><div class="samples" id="samples"></div></section>
-
-<section><h2><em>4</em>Папка с товарами</h2><p class="h">Каждое фото в папке = один товар. 10 фото → 30 генераций.</p>
-<div class="row"><input type="text" id="folder" placeholder="Вставьте путь к папке, например C:\Товары" style="flex:1;min-width:260px"><button onclick="setFolder()">Применить</button><button class="p" onclick="pick()">Выбрать папку…</button><button onclick="api('open',{what:'products'})">Открыть</button></div>
-<div id="drop"></div><div id="fwarn" class="warn"></div></section>
-
-<section><div class="row"><h2 style="margin:0"><em>5</em>Запуск</h2><span id="cnt" class="mu"></span>
+<section><div class="row"><h2 style="margin:0"><em>▶</em>Запуск</h2><span id="cnt" class="mu"></span>
 <span class="row" style="margin-left:auto"><label class="row mu" style="font-size:13px"><input type="checkbox" id="all" checked onchange="toggleAll(this.checked)">выбрать все</label><button class="p" id="go" onclick="runSel()">▶ Запустить выбранные</button></span></div>
 <div id="items"></div></section>
 
@@ -62,6 +56,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mu);font-size:13px}la
 </main><div id="lb" onclick="this.style.display='none'"><img></div>
 <script>
 let S=null,sel=new Set(),selInit=false,editing=false;const $=(i)=>document.getElementById(i);
+let hov=null;const NUM={'1-hanger':3,'2-floor':4,'3-onme':5},FULL={'1-hanger':'Вещь на вешалке','2-floor':'Вещь на полу с деталями','3-onme':'Вещь на человеке'};
 const LBL={'1-hanger':'Вешалка','2-floor':'Пол','3-onme':'На человеке'};
 const F=(d,n)=>'/files/'+d.split('/').map(encodeURIComponent).join('/')+'/'+encodeURIComponent(n);
 async function api(p,q={},body){const r=await fetch('/api/'+p+'?'+new URLSearchParams(q),{method:'POST',body});const j=await r.json();if(j.error)alert(j.error);return j}
@@ -90,9 +85,9 @@ function render(){renderTop();
  if(!editing){ // слотовые промпты и образцы
   const sp=$('slotPrompts');if(!sp.children.length||!sp.dataset.k){sp.dataset.k=1;S.slots.forEach(s=>{const l=document.createElement('label');l.className='l';l.textContent=LBL[s.name];const a=document.createElement('textarea');a.id='p_'+s.name;a.value=S.prompts[s.name];a.oninput=()=>editing=true;
    const b=document.createElement('button');b.textContent='Сохранить';b.onclick=()=>savePrompt(s.name,b);sp.append(l,a,b)})}
-  const sm=$('samples');sm.innerHTML='';S.slots.forEach(s=>{const c=document.createElement('div');c.className='sm';c.innerHTML=`<b>${LBL[s.name]}</b>`;
+  const sm=$('samples');sm.innerHTML='';S.slots.forEach(s=>{const c=document.createElement('div');c.className='sm';c.innerHTML=`<b>${NUM[s.name]}. ${FULL[s.name]}</b>`;c.tabIndex=0;c.onmouseenter=c.onfocus=()=>hov=s;c.onmouseleave=()=>{if(hov===s)hov=null};
    if(s.foundation.length)s.foundation.forEach(f=>c.append(img(F(s.foundationDir,f))));else c.append(Object.assign(document.createElement('div'),{className:'mu',textContent:'нет фото',style:'padding:30px 0'}));
-   c.append(dz(s.foundation.length?'Заменить фото':'+ Добавить фото',async fl=>{if(fl.length){await api('upload',{dir:s.foundationDir,name:fl[0].name,replace:1},fl[0]);load()}}));sm.append(c)})}
+   c.append(dz(s.foundation.length?'Заменить: Ctrl+V, перетащить или нажать':'Вставьте фото (Ctrl+V) или перетащите / нажмите',async fl=>{if(fl.length){await api('upload',{dir:s.foundationDir,name:fl[0].name,replace:1},fl[0]);load()}}));sm.append(c)})}
  const fo=$('folder');if(document.activeElement!==fo)fo.value=S.defaultDir?'':S.productsDir;
  $('fwarn').textContent=S.dirExists?'':'Папка не найдена: '+S.productsDir;
  const dr=$('drop');dr.innerHTML='';if(S.defaultDir)dr.append(dz('Или перетащите фото товаров сюда (сохранятся в папку input)',async fl=>{for(const f of fl)await api('upload',{dir:'products',name:f.name},f);load()}));
@@ -112,6 +107,9 @@ function render(){renderTop();
    g.append(c)});
   m.append(g);r.append(cb,im,m);I.append(r)})}
 async function load(){S=await (await fetch('/api/state')).json();render()}
+document.addEventListener('paste',async(e)=>{if(!hov||editing||document.activeElement.tagName==='TEXTAREA'||document.activeElement.tagName==='INPUT')return;
+ const f=[...(e.clipboardData?.files||[])].find(x=>x.type.startsWith('image/'));if(!f)return;e.preventDefault();
+ const ext=f.type.split('/')[1]||'png';await api('upload',{dir:hov.foundationDir,name:(f.name&&f.name!=='image.png'?f.name:'pasted_'+Date.now()+'.'+ext),replace:1},f);load()});
 const L=$('log'),ev=new EventSource('/api/events');
 ev.onmessage=(m)=>{const e=JSON.parse(m.data),d=document.createElement('div');d.className=e.kind;d.textContent=e.t+'  '+e.line;L.append(d);L.scrollTop=L.scrollHeight};
 ev.addEventListener('status',(m)=>{const d=JSON.parse(m.data);if(S){S.running=d.running;S.mode=d.mode;S.prog=d.prog}load()});
