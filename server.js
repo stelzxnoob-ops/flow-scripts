@@ -108,6 +108,7 @@ http.createServer(async (req, res) => {
         if (q('redo') === '1') for (const n of names) for (const s of cfg.slots) if (!only || s.name === only)
           ls(path.join(ROOT, 'output', n)).filter((f) => f.startsWith(s.name + '_')).forEach((f) => fs.rmSync(path.join(ROOT, 'output', n, f)));
       } else return json(res, { error: 'неизвестный режим' }, 400);
+      if (m === 'login') { try { const fresh = await C.ensureChrome((x) => push(x, 'sys')); if (fresh) await C.openPanel((x) => push(x, 'sys')); return json(res, { ok: true }); } catch (e) { return json(res, { error: e.message }, 500); } }
       const err = start(m, args); return json(res, err ? { error: err } : { ok: true }, err ? 409 : 200);
     }
     if (u.pathname === '/api/account') { // add | switch | remove
@@ -129,5 +130,10 @@ http.createServer(async (req, res) => {
   } catch (e) { json(res, { error: e.message }, 500); }
 }).listen(PORT, '127.0.0.1', () => {
   const url = 'http://localhost:' + PORT; console.log('Интерфейс: ' + url + '  (Ctrl+C — выход)');
-  if (!process.env.NO_OPEN) exec((process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open') + ' ' + url);
+  if (!process.env.NO_OPEN) { // одно окно: Chrome со страницей Flow и панелью справа
+    (async () => {
+      try { const fresh = await C.ensureChrome((m) => console.log(m)); if (fresh) await C.openPanel((m) => console.log(m)); }
+      catch (e) { console.log(e.message + ' Открываю интерфейс в браузере по умолчанию.'); exec((process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open') + ' ' + url); }
+    })();
+  }
 });

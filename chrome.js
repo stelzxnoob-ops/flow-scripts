@@ -31,4 +31,18 @@ async function closeChrome() { // закрыть Chrome через CDP
   await new Promise((ok) => { const ws = new WebSocket(j.webSocketDebuggerUrl); ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Browser.close' })); ws.onclose = ws.onerror = () => ok(); setTimeout(ok, 5000); });
   for (let i = 0; i < 20 && await chromeUp(); i++) await sleep(300);
 }
-module.exports = { closeChrome, ensureChrome, chromeUp, PORT };
+async function openPanel(say = console.log) { // нажать кнопку «Flow Batch» на странице (доверенный клик через CDP) -> панель откроется справа
+  try {
+    const { chromium } = require('playwright');
+    const browser = await chromium.connectOverCDP('http://127.0.0.1:' + PORT);
+    const pages = browser.contexts()[0].pages();
+    const page = pages.find((p) => /(labs|flow)\.google/.test(p.url())) || pages[0];
+    if (!page) { await browser.close(); return false; }
+    const btn = page.locator('#flowbatch-open');
+    try { await btn.waitFor({ state: 'attached', timeout: 4000 }); }
+    catch { await page.reload(); await btn.waitFor({ state: 'attached', timeout: 15000 }); } // расширение могло загрузиться позже страницы
+    await btn.click(); await sleep(800);
+    await browser.close(); return true;
+  } catch (e) { say('Панель не открылась автоматически (нажмите значок расширения или кнопку «Flow Batch» справа): ' + String(e.message).split('\n')[0]); return false; }
+}
+module.exports = { openPanel, closeChrome, ensureChrome, chromeUp, PORT };

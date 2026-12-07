@@ -1,11 +1,45 @@
 {
   "manifest_version": 3,
   "name": "Flow Batch",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Панель управления Flow Batch справа от страницы Flow",
-  "permissions": ["sidePanel"],
-  "host_permissions": ["http://localhost:3030/*"],
-  "action": { "default_title": "Открыть панель Flow Batch" },
-  "side_panel": { "default_path": "panel.html" },
-  "background": { "service_worker": "bg.js" }
+  "permissions": [
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "http://localhost:3030/*"
+  ],
+  "action": {
+    "default_title": "Открыть панель Flow Batch"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "background": {
+    "service_worker": "bg.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://flow.google.com/*",
+        "https://labs.google/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "panel.html",
+        "panel.js"
+      ],
+      "matches": [
+        "https://flow.google.com/*",
+        "https://labs.google/*"
+      ]
+    }
+  ]
 }

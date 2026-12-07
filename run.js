@@ -67,8 +67,23 @@ async function uploadRefs(page, list) {
   await closeOverlays(page);
 }
 
+// Встроенная панель справа может перекрыть элементы Flow: на время слота она не перехватывает клики.
+async function shieldPanel(page, on) {
+  await page.evaluate(([on, sels]) => {
+    const f = document.getElementById('flowbatch-frame'); if (!f) return;
+    if (!on) { f.style.pointerEvents = ''; return; }
+    const fr = f.getBoundingClientRect(), hit = (e) => { const b = e.getBoundingClientRect(); return b.width && b.right > fr.left && b.left < fr.right && b.bottom > fr.top && b.top < fr.bottom; };
+    if (sels.some((s) => { try { return [...document.querySelectorAll(s)].some(hit); } catch { return false; } })) f.style.pointerEvents = 'none';
+  }, [on, [...cfg.selectors.promptBox, ...cfg.selectors.promptAddBtn, ...cfg.selectors.generateBtn]]).catch(() => {});
+}
+
 async function generate(page, prompt, refs, outBase) {
   await closeOverlays(page);
+  await shieldPanel(page, true);
+  try { return await generate_(page, prompt, refs, outBase); } finally { await shieldPanel(page, false); }
+}
+
+async function generate_(page, prompt, refs, outBase) {
   await uploadRefs(page, refs);
   const before = new Set(await srcs(page)); // всё, что уже на странице (в т.ч. загруженные референсы), результатом не считаем
   const box = await first(page, cfg.selectors.promptBox);
