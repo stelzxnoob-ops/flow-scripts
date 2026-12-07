@@ -31,15 +31,30 @@ async function srcs(page) {
   }, cfg.selectors.resultImg);
 }
 
-async function save(page, url, file) {
+async function getBytes(page, url) {
   try {
     const b64 = await page.evaluate(async (u) => {
       const r = await fetch(u); if (!r.ok) throw new Error('http ' + r.status); const b = await r.blob();
       return await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result.split(',')[1]); f.readAsDataURL(b); });
     }, url);
-    fs.writeFileSync(file, Buffer.from(b64, 'base64'));
-  } catch { const r = await page.context().request.get(url); fs.writeFileSync(file, await r.body()); }
+    return Buffer.from(b64, 'base64');
+  } catch { const r = await page.context().request.get(url); return await r.body(); }
 }
+const extOf = (b) => (b[0] === 0xff && b[1] === 0xd8 ? '.jpg' : b[0] === 0x89 && b[1] === 0x50 ? '.png' : b.slice(0, 4).toString() === 'RIFF' ? '.webp' : '.png');
+const mimeOf = (b) => ({ '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }[extOf(b)]);
+// Упрощённый «отпечаток» картинки (16x16, чёрно-белый) — чтобы отличать результат от загруженных референсов.
+async function hashBuf(buf) {
+  try {
+    return await globalThis.__page.evaluate(async ([b64, mime]) => { // без новых вкладок: createImageBitmap + OffscreenCanvas
+      const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const bmp = await createImageBitmap(new Blob([u8], { type: mime }));
+      const c = new OffscreenCanvas(16, 16), x = c.getContext('2d'); x.drawImage(bmp, 0, 0, 16, 16);
+      const d = x.getImageData(0, 0, 16, 16).data, g = []; for (let i = 0; i < d.length; i += 4) g.push(d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11);
+      const m = g.reduce((s, v) => s + v, 0) / g.length; return g.map((v) => (v > m ? '1' : '0')).join('');
+    }, [buf.toString('base64'), mimeOf(buf)]);
+  } catch { return null; }
+}
+const hamming = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
 
 // ---- «Зрение»: снимки шагов и автопроверки ----
 const LIVE = path.join(ROOT, 'live');
@@ -91,9 +106,11 @@ async function uploadRefs(page, list) {
   if (!item) { await page.screenshot({ path: path.join(ROOT, 'inspect_menu.png') }).catch(() => {}); throw new Error('Не нашёл пункт «Загрузить» в меню «+» (selectors.uploadItem). Снимок меню: inspect_menu.png'); }
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), item.click()]);
   await chooser.setFiles(list);
+  await sleep(3000); await snap(page, 'refs-3s');
   await wait();
   await page.screenshot({ path: path.join(ROOT, 'inspect_after_upload.png') }).catch(() => {}); // для диагностики: что видно после загрузки
   await snap(page, 'refs');
+  await page.evaluate(() => [...document.querySelectorAll('.cdk-overlay-pane, [role=textbox]')].map((e) => { const p = e.closest('form,section,[class*=composer],[class*=prompt]') || e.parentElement; return (p || e).outerHTML.slice(0, 5000); }).join('\n\n=====\n\n')).then((h) => fs.writeFileSync(path.join(ROOT, 'inspect_composer.html'), h)).catch(() => {});
   const grew = (await imgCount(page)) - imgs0;
   if (grew < list.length) warn(`Возможно, референсы не прикрепились: ждал +${list.length} картинок на странице, вижу +${Math.max(grew, 0)}. Посмотрите снимок шага «refs».`);
   await closeOverlays(page);
@@ -135,8 +152,21 @@ async function generate_(page, prompt, refs, outBase) {
   cur.clicked = true;
   await sleep(3000); await snap(page, 'generating');
   // ждём новые картинки и пока их число перестанет расти; параллельно следим за сообщениями об ошибке/лимите
+  const refHashes = []; for (const f of refs) { const h = await hashBuf(fs.readFileSync(f)); if (h) refHashes.push(h); }
   const end = Date.now() + cfg.waitSeconds * 1000, warned = new Set();
-  let fresh = [], stable = 0, last = -1;
+  let fresh = [], stable = 0, last = -1, results = [];
+  const collect = async (urls) => { // скачать и отсеять референсы/мелочь
+    const keep = [];
+    for (const u of urls) {
+      let buf; try { buf = await getBytes(page, u); } catch { continue; }
+      if (buf.length < (+process.env.FB_MIN_BYTES || 3000)) continue;
+      const h = await hashBuf(buf);
+      if (process.env.FB_DEBUG) console.log('DBG', u.slice(0, 40), buf.length, h ? Math.min(...refHashes.map((x) => hamming(x, h))) : 'nohash', 'refs', refHashes.length);
+      if (h && refHashes.some((x) => hamming(x, h) <= 10)) { if (!warned.has('ref')) { warned.add('ref'); warn('Найдена картинка, похожая на ваш референс: это не результат, пропускаю.'); } continue; }
+      keep.push(buf);
+    }
+    return keep;
+  };
   while (Date.now() < end) {
     await sleep(3000);
     for (const l of await problems(page)) {
@@ -145,14 +175,19 @@ async function generate_(page, prompt, refs, outBase) {
       if (!fresh.length) { await snap(page, 'flow-error'); throw new Error('Flow показал ошибку: ' + l); }
     }
     fresh = (await srcs(page)).filter((s) => !before.has(s));
-    if (fresh.length && fresh.length === last) { if (++stable >= 3) break; } else stable = 0;
+    if (fresh.length && fresh.length === last) {
+      if (++stable >= 3) {
+        results = await collect(fresh);
+        if (results.length) break;
+        fresh.forEach((u) => before.add(u)); fresh = []; stable = 0; last = -1; continue; // всё было референсами — ждём дальше
+      }
+    } else stable = 0;
     last = fresh.length;
   }
-  if (!fresh.length) { await snap(page, 'no-result'); throw new Error('Результат не появился за ' + cfg.waitSeconds + ' c.'); }
+  if (!results.length) { await snap(page, 'no-result'); throw new Error('Результат не появился за ' + cfg.waitSeconds + ' c. (картинки были только референсами или их нет)'); }
   let saved = 0;
-  await Promise.all(fresh.map((u, i) => { const f = `${outBase}_${String.fromCharCode(97 + i)}.png`; return save(page, u, f).then(() => { if (fs.statSync(f).size < 3000) { fs.rmSync(f); warn('Скачанный файл слишком маленький, пропущен: ' + path.basename(f)); } else saved++; }).catch((e) => warn('Не удалось сохранить картинку: ' + String(e.message).slice(0, 80))); }));
+  results.forEach((buf, i) => { const f = `${outBase}_${String.fromCharCode(97 + i)}${extOf(buf)}`; fs.writeFileSync(f, buf); saved++; });
   await snap(page, 'result');
-  if (!saved) throw new Error('Картинки появились, но сохранить их не удалось.');
   return saved;
 }
 
@@ -161,11 +196,11 @@ async function generate_(page, prompt, refs, outBase) {
   try { await ensureChrome(console.log); } catch (e) { console.log('ОШИБКА: ' + e.message); return; }
   if (flag('--login')) { console.log('Chrome открыт. Войдите в Google в этом окне и откройте Flow. Панель программы: значок расширения справа от адресной строки.'); return; }
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + PORT);
-  const ctx = browser.contexts()[0];
+  const ctx = browser.contexts()[0]; globalThis.__ctx = ctx;
   const isFlow = (p) => new RegExp(cfg.pageMatch || '(labs|flow)\\.google').test(p.url());
   let page = ctx.pages().find((p) => isFlow(p) && /\/project\//.test(p.url())) || ctx.pages().find(isFlow);
   if (!page) { page = await ctx.newPage(); await page.goto(cfg.flowUrl); }
-  await page.bringToFront();
+  await page.bringToFront(); globalThis.__page = page;
 
   if (flag('--inspect')) {
     console.log('Откройте в Flow экран создания картинки (с полем промпта), затем нажмите Enter здесь.');
