@@ -1,0 +1,94 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow Batch</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#6b7280;--ln:#e3e6ea;--ac:#4f46e5;--ok:#16a34a;--er:#dc2626;--wa:#d97706}
+@media(prefers-color-scheme:dark){:root{--bg:#101215;--card:#181b20;--tx:#e8eaed;--mu:#9aa1ab;--ln:#2a2f36}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--ln);padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0 8px 0 0}.pill{padding:3px 10px;border-radius:99px;font-size:13px;background:var(--ln)}.pill.run{background:var(--wa);color:#fff}
+main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px}
+section{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:16px}
+h2{margin:0 0 4px;font-size:16px}p.h{margin:0 0 12px;color:var(--mu);font-size:13px}
+button{font:inherit;border:1px solid var(--ln);background:var(--card);color:var(--tx);padding:7px 13px;border-radius:8px;cursor:pointer}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff}button.d{color:var(--er)}button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+textarea,input[type=text]{width:100%;font:inherit;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:8px;padding:8px}
+textarea{min-height:90px;resize:vertical}label{font-weight:600;font-size:13px;display:block;margin:10px 0 4px}
+.th{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.th figure{margin:0;position:relative}.th img{height:84px;border-radius:8px;border:1px solid var(--ln);display:block;cursor:zoom-in}
+.th button{position:absolute;top:2px;right:2px;padding:0 6px;line-height:18px;font-size:12px;border-radius:99px}
+.drop{border:2px dashed var(--ln);border-radius:10px;padding:10px;text-align:center;color:var(--mu);font-size:13px;cursor:pointer}.drop.on{border-color:var(--ac);color:var(--ac)}
+.item{border-top:1px solid var(--ln);padding:12px 0}.item:first-of-type{border-top:0}
+.slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:8px}
+.slot{border:1px solid var(--ln);border-radius:10px;padding:8px}.st{font-size:12px;font-weight:600}.ok{color:var(--ok)}.er{color:var(--er)}.mu{color:var(--mu)}
+#log{background:#0b0d10;color:#d6dde6;font:12.5px/1.5 ui-monospace,monospace;border-radius:10px;padding:10px;height:240px;overflow:auto;white-space:pre-wrap}
+#log .err{color:#ff8a8a}#log .sys{color:#8ab4ff}
+#lb{position:fixed;inset:0;background:#000d;display:none;place-items:center;z-index:9}#lb img{max-width:94vw;max-height:94vh}
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.steps span{font-size:13px}
+</style></head><body>
+<header><h1>Flow Batch</h1><span id="pill" class="pill">…</span>
+<span class="row" style="margin-left:auto"><button class="d" id="stop" onclick="api('stop')" disabled>■ Остановить</button></span></header>
+<main>
+<section><h2>1. Подключение к Flow</h2><p class="h">Один раз: войти в Google в окне Chrome. Дальше вход запоминается.</p>
+<div class="row"><button class="p" onclick="start('login')">Войти в Google / Flow</button>
+<button onclick="start('inspect')">Проверить страницу Flow (inspect)</button>
+<button id="enter" onclick="api('enter')" style="display:none">Экран Flow открыт — продолжить</button></div>
+<p class="h" id="loginInfo" style="margin-top:8px"></p>
+<p class="h">Окно Chrome закройте сами после входа. «Проверить страницу»: откройте во Flow экран создания картинки, нажмите «продолжить» и пришлите разработчику inspect.json и inspect.png.</p></section>
+
+<section><h2>2. Промпты</h2><p class="h">Мастер-промпт добавляется ко всем слотам, затем промпт слота.</p><div id="prompts"></div></section>
+<section><h2>3. Фундамент (образцы для каждого слота)</h2><p class="h">Загружается один раз. Эти фото уходят во Flow как референсы вместе с фото товара.</p><div id="found"></div></section>
+
+<section><h2>4. Товары и запуск</h2><p class="h">Создайте товар, добавьте его фото, нажмите «Сгенерировать».</p>
+<div class="row" style="margin-bottom:8px"><input type="text" id="newItem" placeholder="Название товара, например hoodie_black" style="max-width:340px"><button onclick="addItem()">+ Добавить товар</button>
+<button class="p" id="runAll" onclick="start('run')" style="margin-left:auto">▶ Все товары</button></div><div id="items"></div></section>
+
+<section><h2>Что происходит сейчас</h2><div id="log"></div></section>
+</main><div id="lb" onclick="this.style.display='none'"><img></div>
+<script>
+let S=null,busy=false;const $=(i)=>document.getElementById(i);
+const U=(d,n)=>`/files/${encodeURIComponent(d).replace(/%2F/g,'/')}/${encodeURIComponent(n)}`;
+async function api(p,q={},body){const r=await fetch('/api/'+p+'?'+new URLSearchParams(q),{method:'POST',body});const j=await r.json();if(j.error)alert(j.error);return j}
+async function start(m,q={}){await api('start',{mode:m,...q});load()}
+function zoom(s){$('lb').firstChild.src=s;$('lb').style.display='grid'}
+async function upload(dir,files){for(const f of files)await api('upload',{dir,name:f.name},f);load(true)}
+function drop(dir){const d=document.createElement('div');d.className='drop';d.textContent='+ Перетащите фото сюда или нажмите';
+ const i=document.createElement('input');i.type='file';i.multiple=true;i.accept='image/*';i.hidden=true;i.onchange=()=>upload(dir,i.files);
+ d.onclick=()=>i.click();d.ondragover=(e)=>{e.preventDefault();d.classList.add('on')};d.ondragleave=()=>d.classList.remove('on');
+ d.ondrop=(e)=>{e.preventDefault();d.classList.remove('on');upload(dir,e.dataTransfer.files)};d.append(i);return d}
+function thumbs(dir,files,del=true){const w=document.createElement('div');w.className='th';
+ files.forEach(f=>{const g=document.createElement('figure');const im=document.createElement('img');im.src=U(dir,f);im.onclick=()=>zoom(im.src);g.append(im);
+ if(del){const b=document.createElement('button');b.textContent='×';b.onclick=async()=>{await api('delete',{path:dir+'/'+f});load(true)};g.append(b)}w.append(g)});return w}
+const SLOT={'1-hanger':'1. Вещь на вешалке','2-floor':'2. Вещь на полу','3-onme':'3. Вещь на владельце'};
+function render(){
+ $('pill').textContent=S.running?'Работает: '+({login:'вход',inspect:'проверка',run:'генерация'}[S.mode]||S.mode):'Свободно';$('pill').className='pill'+(S.running?' run':'');
+ $('stop').disabled=!S.running;$('enter').style.display=S.running&&S.mode==='inspect'?'':'none';$('runAll').disabled=S.running;
+ $('loginInfo').textContent=S.loggedIn?'✓ Профиль Chrome уже создан (вход, скорее всего, сохранён).':'Вход ещё не выполнялся.';
+ if(busy)return; // не перерисовываем, пока пользователь печатает
+ const P=$('prompts');P.innerHTML='';[['master','Мастер-промпт'],...S.slots.map(s=>[s.name,'Слот: '+(SLOT[s.name]||s.name)])].forEach(([k,t])=>{
+  const l=document.createElement('label');l.textContent=t;const a=document.createElement('textarea');a.value=S.prompts[k];
+  const b=document.createElement('button');b.textContent='Сохранить';b.style.marginTop='4px';
+  a.oninput=()=>{busy=true;b.textContent='Сохранить*'};b.onclick=async()=>{await api('prompt',{name:k},a.value);busy=false;b.textContent='Сохранено ✓'};P.append(l,a,b)});
+ const F=$('found');F.innerHTML='';S.slots.forEach(s=>{const l=document.createElement('label');l.textContent=(SLOT[s.name]||s.name)+' — '+s.foundation.length+' фото';
+  F.append(l,thumbs(s.foundationDir,s.foundation),drop(s.foundationDir))});
+ const I=$('items');I.innerHTML='';if(!S.items.length)I.innerHTML='<p class="mu">Пока нет товаров.</p>';
+ S.items.forEach(it=>{const d=document.createElement('div');d.className='item';
+  d.innerHTML=`<div class="row"><b>${it.name}</b><span class="mu">фото товара: ${it.photos.length}</span><span style="margin-left:auto" class="row"></span></div>`;
+  const r=d.querySelector('.row .row');const go=document.createElement('button');go.className='p';go.textContent='▶ Сгенерировать';go.disabled=S.running||!it.photos.length;go.onclick=()=>start('run',{item:it.name});
+  const rm=document.createElement('button');rm.className='d';rm.textContent='Удалить';rm.onclick=async()=>{if(confirm('Удалить товар и результаты?')){await api('delete',{path:'input/'+it.name});await api('delete',{path:'output/'+it.name});load(true)}};r.append(go,rm);
+  d.append(thumbs('input/'+it.name,it.photos),drop('input/'+it.name));
+  const g=document.createElement('div');g.className='slots';
+  S.slots.forEach(s=>{const o=it.outputs[s.name];const c=document.createElement('div');c.className='slot';
+   const st=o.files.length?`<span class="st ok">✓ готово, вариантов: ${o.files.length}</span>`:o.error?'<span class="st er">✗ ошибка (см. лог)</span>':'<span class="st mu">ещё не сделано</span>';
+   c.innerHTML=`<div class="row"><b>${SLOT[s.name]||s.name}</b></div>${st}`;
+   c.append(thumbs('output/'+it.name,o.files,false));
+   if(o.error){const e=document.createElement('img');e.src=U('output/'+it.name,s.name+'_error.png');e.style.cssText='height:60px;border-radius:6px;cursor:zoom-in';e.onclick=()=>zoom(e.src);c.append(e)}
+   const b=document.createElement('button');b.textContent=o.files.length?'Переделать':'Только этот слот';b.disabled=S.running||!it.photos.length;
+   b.onclick=()=>start('run',{item:it.name,only:s.name,redo:1});c.append(b);g.append(c)});
+  d.append(g);I.append(d)})}
+async function load(force){if(force)busy=false;S=await (await fetch('/api/state')).json();render()}
+async function addItem(){const n=$('newItem').value.trim();if(!n)return;await api('item',{name:n});$('newItem').value='';load(true)}
+const L=$('log');const ev=new EventSource('/api/events');
+ev.onmessage=(m)=>{const e=JSON.parse(m.data);const d=document.createElement('div');d.className=e.kind;d.textContent=e.t+'  '+e.line;L.append(d);L.scrollTop=L.scrollHeight};
+ev.addEventListener('status',()=>load());
+load();setInterval(()=>{if(S&&S.running)load()},4000);
+</script></body></html>

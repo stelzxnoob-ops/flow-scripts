@@ -1,2 +1,4 @@
-profile/
 node_modules/
+profile/
+inspect.json
+inspect.png
