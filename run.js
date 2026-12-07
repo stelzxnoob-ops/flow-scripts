@@ -1,0 +1,127 @@
+// Пакетная генерация в Google Flow. Запуск: node run.js [--login|--inspect|--only slot|--item имя]
+const { chromium } = require('playwright');
+const fs = require('fs'), path = require('path');
+const ROOT = __dirname;
+const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+const args = process.argv.slice(2);
+const flag = (n) => args.includes(n);
+const val = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
+const IMG = /\.(jpe?g|png|webp)$/i;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').trim();
+const files = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => IMG.test(f)).sort().map((f) => path.join(dir, f)) : [];
+
+async function first(page, list, { timeout = 3000, visible = true } = {}) {
+  for (const sel of list) {
+    const loc = page.locator(sel).first();
+    try { await loc.waitFor({ state: visible ? 'visible' : 'attached', timeout }); return loc; } catch {}
+  }
+  return null;
+}
+
+async function srcs(page) {
+  return page.evaluate((sels) => {
+    const out = new Set();
+    for (const s of sels) document.querySelectorAll(s).forEach((i) => {
+      if (i.tagName === 'IMG' && i.naturalWidth >= 400 && i.src) out.add(i.src);
+    });
+    return [...out];
+  }, cfg.selectors.resultImg);
+}
+
+async function save(page, url, file) {
+  const b64 = await page.evaluate(async (u) => {
+    const r = await fetch(u); const b = await r.blob();
+    return await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result.split(',')[1]); f.readAsDataURL(b); });
+  }, url);
+  fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+}
+
+async function uploadRefs(page, list) {
+  if (!list.length) return;
+  let input = await first(page, cfg.selectors.fileInput, { timeout: 1500, visible: false });
+  if (!input) {
+    const btn = await first(page, cfg.selectors.uploadBtn);
+    if (btn) await btn.click();
+    input = await first(page, cfg.selectors.fileInput, { timeout: 4000, visible: false });
+  }
+  if (!input) throw new Error('Не нашёл поле загрузки файлов. Запустите: node run.js --inspect и поправьте selectors.fileInput/uploadBtn.');
+  await input.setInputFiles(list);
+  await sleep(4000 + list.length * 1500); // дать картинкам загрузиться
+}
+
+async function generate(page, prompt, refs, outBase) {
+  const before = new Set(await srcs(page));
+  await uploadRefs(page, refs);
+  const box = await first(page, cfg.selectors.promptBox);
+  if (!box) throw new Error('Не нашёл поле промпта (selectors.promptBox).');
+  await box.click();
+  await page.keyboard.press('Control+A'); await page.keyboard.press('Delete');
+  await box.fill(prompt).catch(async () => { await page.keyboard.insertText(prompt); });
+  const gen = await first(page, cfg.selectors.generateBtn);
+  if (gen) await gen.click(); else await page.keyboard.press('Control+Enter');
+  // ждём новые картинки и пока их число перестанет расти
+  const end = Date.now() + cfg.waitSeconds * 1000;
+  let fresh = [], stable = 0, last = -1;
+  while (Date.now() < end) {
+    await sleep(3000);
+    // референсы тоже картинки: исключаем уже виденные и файлы, которые мы только что загрузили (они мелкие/blob до ответа)
+    fresh = (await srcs(page)).filter((s) => !before.has(s));
+    if (fresh.length && fresh.length === last) { if (++stable >= 3) break; } else stable = 0;
+    last = fresh.length;
+  }
+  if (!fresh.length) throw new Error('Результат не появился за ' + cfg.waitSeconds + ' c.');
+  fresh.forEach((u, i) => save(page, u, `${outBase}_${String.fromCharCode(97 + i)}.png`).catch(() => {}));
+  await sleep(2500);
+  return fresh.length;
+}
+
+(async () => {
+  const ctx = await chromium.launchPersistentContext(path.join(ROOT, 'profile'), {
+    channel: 'chrome', headless: false, viewport: null, acceptDownloads: true,
+  });
+  const page = ctx.pages()[0] || await ctx.newPage();
+  await page.goto(cfg.flowUrl);
+
+  if (flag('--login')) {
+    console.log('Войдите в Google в открывшемся окне, откройте Flow, затем закройте окно. Вход запомнится.');
+    await new Promise((r) => ctx.on('close', r)); return;
+  }
+  if (flag('--inspect')) {
+    console.log('Откройте в Flow экран создания картинки (с полем промпта), затем нажмите Enter здесь.');
+    await new Promise((r) => process.stdin.once('data', r));
+    const info = await page.evaluate(() => {
+      const d = (e) => ({ tag: e.tagName.toLowerCase(), text: (e.innerText || '').trim().slice(0, 40), aria: e.getAttribute('aria-label'), type: e.getAttribute('type'), role: e.getAttribute('role') });
+      return { buttons: [...document.querySelectorAll('button,[role=button]')].map(d), inputs: [...document.querySelectorAll('input,textarea,[contenteditable=true],[role=textbox]')].map(d) };
+    });
+    fs.writeFileSync(path.join(ROOT, 'inspect.json'), JSON.stringify(info, null, 1));
+    await page.screenshot({ path: path.join(ROOT, 'inspect.png') });
+    console.log('Готово: inspect.json и inspect.png. Пришлите их мне — подгоню селекторы.');
+    await ctx.close(); return;
+  }
+
+  const master = read(cfg.masterPromptFile);
+  const only = val('--only'), onlyItem = val('--item');
+  const items = fs.readdirSync(path.join(ROOT, 'input'), { withFileTypes: true }).filter((d) => d.isDirectory() && (!onlyItem || d.name === onlyItem)).map((d) => d.name);
+  if (!items.length) console.log('В папке input/ нет подпапок с товарами.');
+
+  for (const item of items) {
+    const product = files(path.join(ROOT, 'input', item));
+    const outDir = path.join(ROOT, 'output', item); fs.mkdirSync(outDir, { recursive: true });
+    for (const slot of cfg.slots) {
+      if (only && slot.name !== only) continue;
+      if (fs.readdirSync(outDir).some((f) => f.startsWith(slot.name + '_'))) { console.log(`[${item}] ${slot.name}: уже есть, пропускаю`); continue; }
+      const prompt = [master, read(slot.promptFile)].filter(Boolean).join('\n\n');
+      const refs = [...files(path.join(ROOT, slot.foundationDir)), ...(slot.withProduct ? product : [])];
+      console.log(`[${item}] ${slot.name}: ${refs.length} реф., генерирую...`);
+      try {
+        if (cfg.selectors.newProject.length) { const np = await first(page, cfg.selectors.newProject, { timeout: 1500 }); if (np) { await np.click(); await sleep(2500); } }
+        const n = await generate(page, prompt, refs, path.join(outDir, slot.name));
+        console.log(`   готово, вариантов: ${n}`);
+      } catch (e) { console.log('   ОШИБКА: ' + e.message); await page.screenshot({ path: path.join(outDir, slot.name + '_error.png') }).catch(() => {}); }
+      await sleep(cfg.pauseBetweenSlotsSec * 1000);
+    }
+  }
+  console.log('Всё. Результаты в output/.');
+  await ctx.close();
+})();

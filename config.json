@@ -1,0 +1,19 @@
+{
+  "flowUrl": "https://labs.google/fx/tools/flow",
+  "waitSeconds": 240,
+  "pauseBetweenSlotsSec": 5,
+  "slots": [
+    { "name": "1-hanger",  "promptFile": "prompts/slot1.txt", "foundationDir": "foundation/slot1", "withProduct": true },
+    { "name": "2-floor",   "promptFile": "prompts/slot2.txt", "foundationDir": "foundation/slot2", "withProduct": true },
+    { "name": "3-onme",    "promptFile": "prompts/slot3.txt", "foundationDir": "foundation/slot3", "withProduct": true }
+  ],
+  "masterPromptFile": "prompts/master.txt",
+  "selectors": {
+    "promptBox":  ["textarea", "[contenteditable='true']", "[role='textbox']"],
+    "fileInput":  ["input[type='file']"],
+    "uploadBtn":  ["button:has-text('Upload')", "button:has-text('Загрузить')", "button:has-text('Add')", "button:has-text('Ingredients')", "button:has-text('+')"],
+    "generateBtn":["button:has-text('Generate')", "button:has-text('Create')", "button:has-text('Создать')", "button[aria-label*='enerate']", "button:has(i:text('arrow_forward'))"],
+    "newProject": ["button:has-text('New project')", "button:has-text('Новый проект')"],
+    "resultImg":  ["main img", "img"]
+  }
+}
