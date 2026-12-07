@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Flow Batch",
+  "version": "1.0",
+  "description": "Панель управления Flow Batch справа от страницы Flow",
+  "permissions": ["sidePanel"],
+  "host_permissions": ["http://localhost:3030/*"],
+  "action": { "default_title": "Открыть панель Flow Batch" },
+  "side_panel": { "default_path": "panel.html" },
+  "background": { "service_worker": "bg.js" }
+}

@@ -1,5 +1,5 @@
 <!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Flow Batch</title>
+<title>Flow Batch</title><script>if(location.search.includes('panel'))document.documentElement.classList.add('panel')</script>
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#6b7280;--ln:#e3e6ea;--ac:#4f46e5;--ok:#16a34a;--er:#dc2626;--wa:#d97706}
 @media(prefers-color-scheme:dark){:root{--bg:#101215;--card:#181b20;--tx:#e8eaed;--mu:#9aa1ab;--ln:#2a2f36}}
@@ -33,13 +33,14 @@ textarea{min-height:110px;resize:vertical}
 #lb{position:fixed;inset:0;background:#000d;display:none;place-items:center;z-index:9}#lb img{max-width:94vw;max-height:94vh}
 details{margin-top:12px}summary{cursor:pointer;color:var(--mu);font-size:13px}label.l{font-weight:600;font-size:13px;display:block;margin:10px 0 4px}
 .warn{color:var(--er);font-size:13px;margin-top:6px}
+.panel main{padding:8px}.panel section{padding:12px}.panel .slots{grid-template-columns:1fr}.panel .samples{grid-template-columns:1fr}.panel header{padding:8px 10px}.panel #log{height:160px}.panel .sm img{max-height:140px}
 </style></head><body>
 <header><div class="hr"><h1>Flow Batch</h1><span id="pill" class="pill">…</span><span id="ptxt" class="mu" style="font-size:13px"></span>
 <span class="row" style="margin-left:auto"><button onclick="api('open',{what:'out'})">📂 Папка с результатами</button><button class="d" id="stop" onclick="api('stop')" disabled>■ Остановить</button></span></div>
 <div class="bar" id="bar"><i style="background:var(--ok)" id="b1"></i><i style="background:var(--er)" id="b2"></i></div></header>
 <main>
-<section><h2><em>⚙</em>Подготовка (один раз)</h2><p class="h">Один раз: войти в Google в открывшемся окне Chrome, потом закрыть окно. Вход запоминается.</p>
-<div class="row"><button class="p" onclick="start('login')">Войти в Google / Flow</button><span id="loginInfo" class="mu"></span></div>
+<section><h2><em>⚙</em>Подготовка (один раз)</h2><p class="h">Откроется Chrome с вашим профилем программы. Войдите в Google (один раз, вход запоминается) и откройте Flow. Эту панель можно держать справа: нажмите значок расширения «Flow Batch» рядом с адресной строкой.</p>
+<div class="row"><button class="p" onclick="start('login')">Открыть Chrome с панелью</button><span id="loginInfo" class="mu"></span></div>
 <details><summary>Для настройки (нужно один раз, помогает мне подогнать селекторы)</summary><p class="h" style="margin-top:8px">Откройте во Flow экран создания картинки, нажмите «продолжить» — появятся inspect.json и inspect.png в папке программы.</p>
 <div class="row"><button onclick="start('inspect')">Проверить страницу Flow</button><button id="enter" onclick="api('enter')" style="display:none">Экран Flow открыт — продолжить</button></div></details></section><section><h2><em>1</em>Папка с товарами</h2><p class="h">Каждое фото в папке = один товар. 10 фото → 30 генераций.</p>
 <div class="row"><input type="text" id="folder" placeholder="Вставьте путь к папке, например C:\Товары" style="flex:1;min-width:260px"><button onclick="setFolder()">Применить</button><button class="p" onclick="pick()">Выбрать папку…</button><button onclick="api('open',{what:'products'})">Открыть</button></div>
@@ -77,7 +78,7 @@ function renderTop(){
  $('pill').textContent=S.running?'Работает: '+({login:'вход',inspect:'проверка',run:'генерация'}[S.mode]||S.mode):'Свободно';$('pill').className='pill'+(S.running?' run':'');
  $('ptxt').textContent=S.mode==='run'&&tot?`Сделано ${p.done+p.skipped} из ${tot}`+(p.failed?`, ошибок ${p.failed}`:'')+(p.current?` · сейчас: ${p.current.item} → ${LBL[p.current.slot]}`:''):'';
  $('stop').disabled=!S.running;$('enter').style.display=S.running&&S.mode==='inspect'?'':'none';$('go').disabled=S.running;
- $('loginInfo').textContent=S.loggedIn?'✓ профиль Chrome создан':'вход ещё не выполнялся'}
+ $('loginInfo').textContent=S.chromeUp?'✓ Chrome открыт':(S.loggedIn?'Chrome закрыт (вход сохранён)':'Chrome ещё не открывали')}
 function render(){renderTop();
  const mp=S.prompts.master,pm=$('p_master');if(!pm.dataset.i){pm.dataset.i=1;pm.oninput=()=>editing=true}
  if(!editing&&document.activeElement!==pm)pm.value=mp;

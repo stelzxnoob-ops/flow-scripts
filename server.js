@@ -1,6 +1,7 @@
 // Локальный интерфейс: node server.js  (или npm run ui) -> http://localhost:3030
 const http = require('http'), fs = require('fs'), path = require('path');
 const { spawn, exec, execFile } = require('child_process');
+const C = require('./chrome');
 const L = require('./lib'); const { ROOT, IMG, ls } = L;
 const PORT = process.env.PORT || 3030;
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
@@ -36,7 +37,7 @@ function start(m, args) {
   status(); return null;
 }
 
-function state() {
+async function state() {
   const st = L.loadSettings(), pdir = L.productsDir();
   const slots = cfg.slots.map((s) => ({ name: s.name, foundation: ls(path.join(ROOT, s.foundationDir)).filter((f) => IMG.test(f)), foundationDir: s.foundationDir }));
   const items = L.listItems().map((it) => {
@@ -44,7 +45,7 @@ function state() {
     return { name: it.name, photos: it.photos.map((p) => path.relative(pdir, p)), outputs: Object.fromEntries(cfg.slots.map((s) => [s.name, { files: out.filter((f) => f.startsWith(s.name + '_') && !f.includes('_error')), error: out.includes(s.name + '_error.png') }])) };
   });
   const prompts = { master: fs.readFileSync(path.join(ROOT, cfg.masterPromptFile), 'utf8'), ...Object.fromEntries(cfg.slots.map((s) => [s.name, fs.readFileSync(path.join(ROOT, s.promptFile), 'utf8')])) };
-  return { running: !!child, mode, prog, slots, items, prompts, productsDir: pdir, defaultDir: !st.productsDir, dirExists: fs.existsSync(pdir), loggedIn: fs.existsSync(path.join(ROOT, 'profile')) };
+  return { running: !!child, mode, prog, slots, items, prompts, productsDir: pdir, defaultDir: !st.productsDir, dirExists: fs.existsSync(pdir), loggedIn: fs.existsSync(path.join(ROOT, 'profile')), chromeUp: await C.chromeUp() };
 }
 
 const body = (req) => new Promise((ok) => { const c = []; req.on('data', (b) => c.push(b)); req.on('end', () => ok(Buffer.concat(c))); });
@@ -64,7 +65,7 @@ http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); const q = (k) => u.searchParams.get(k);
   try {
     if (u.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(path.join(ROOT, 'ui.html'))); }
-    if (u.pathname === '/api/state') return json(res, state());
+    if (u.pathname === '/api/state') return json(res, await state());
     if (u.pathname === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       log.forEach((e) => res.write(`data: ${JSON.stringify(e)}\n\n`)); clients.add(res); status(); return req.on('close', () => clients.delete(res));

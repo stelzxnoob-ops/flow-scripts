@@ -2,6 +2,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const { productsDir, listItems } = require('./lib');
+const { ensureChrome, PORT } = require('./chrome');
 const ROOT = __dirname;
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
 const args = process.argv.slice(2);
@@ -79,16 +80,15 @@ async function generate(page, prompt, refs, outBase) {
 
 (async () => {
   if (!flag('--login') && !flag('--inspect') && !read(cfg.masterPromptFile)) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2).'); return; }
-  const ctx = await chromium.launchPersistentContext(path.join(ROOT, 'profile'), {
-    channel: 'chrome', headless: false, viewport: null, acceptDownloads: true,
-  });
-  const page = ctx.pages()[0] || await ctx.newPage();
-  await page.goto(cfg.flowUrl);
+  try { await ensureChrome(console.log); } catch (e) { console.log('ОШИБКА: ' + e.message); return; }
+  if (flag('--login')) { console.log('Chrome открыт. Войдите в Google в этом окне и откройте Flow. Панель программы: значок расширения справа от адресной строки.'); return; }
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:' + PORT);
+  const ctx = browser.contexts()[0];
+  const isFlow = (p) => /labs\.google/.test(p.url());
+  let page = ctx.pages().find(isFlow);
+  if (!page) { page = await ctx.newPage(); await page.goto(cfg.flowUrl); }
+  await page.bringToFront();
 
-  if (flag('--login')) {
-    console.log('Войдите в Google в открывшемся окне, откройте Flow, затем закройте окно. Вход запомнится.');
-    await new Promise((r) => ctx.on('close', r)); return;
-  }
   if (flag('--inspect')) {
     console.log('Откройте в Flow экран создания картинки (с полем промпта), затем нажмите Enter здесь.');
     await new Promise((r) => process.stdin.once('data', r));
@@ -99,11 +99,11 @@ async function generate(page, prompt, refs, outBase) {
     fs.writeFileSync(path.join(ROOT, 'inspect.json'), JSON.stringify(info, null, 1));
     await page.screenshot({ path: path.join(ROOT, 'inspect.png') });
     console.log('Готово: inspect.json и inspect.png. Пришлите их мне — подгоню селекторы.');
-    await ctx.close(); return;
+    await browser.close(); return;
   }
 
   const master = read(cfg.masterPromptFile);
-  if (!master) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2) или в prompts/master.txt.'); await ctx.close(); return; }
+  if (!master) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2) или в prompts/master.txt.'); await browser.close(); return; }
   const only = val('--only'), pick = val('--items') ? val('--items').split('|') : (val('--item') ? [val('--item')] : null);
   const items = listItems().filter((it) => !pick || pick.includes(it.name));
   console.log(`Папка товаров: ${productsDir()}`);
@@ -128,5 +128,5 @@ async function generate(page, prompt, refs, outBase) {
     }
   }
   console.log('Всё. Результаты в output/.');
-  await ctx.close();
-})();
+  await browser.close();
+})().catch((e) => { console.log('ОШИБКА: ' + String(e.message).split('\n')[0]); process.exit(1); });

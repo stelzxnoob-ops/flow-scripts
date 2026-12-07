@@ -1,5 +1,6 @@
 {
   "flowUrl": "https://labs.google/fx/tools/flow",
+  "chromePort": 9333,
   "waitSeconds": 240,
   "pauseBetweenSlotsSec": 5,
   "slots": [
