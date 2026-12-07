@@ -58,13 +58,14 @@ const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 const serve = (res, f) => { if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res); };
 
 // Живой снимок вкладки Flow: напрямую через CDP (не мешает работе скрипта)
+const PM = new RegExp(cfg.pageMatch || '(labs|flow)\\.google');
 let shotBusy = false;
 async function liveShot() {
   if (shotBusy) return null; shotBusy = true;
   try {
     const list = await (await fetch(`http://127.0.0.1:${C.PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
     const pages = list.filter((t) => t.type === 'page');
-    const t = pages.find((p) => /(labs|flow)\.google/.test(p.url) && /\/project\//.test(p.url)) || pages.find((p) => /(labs|flow)\.google/.test(p.url)) || pages[0];
+    const t = pages.find((p) => PM.test(p.url) && /\/project\//.test(p.url)) || pages.find((p) => PM.test(p.url)) || pages[0];
     if (!t) return null;
     return await new Promise((ok) => {
       const ws = new WebSocket(t.webSocketDebuggerUrl); const to = setTimeout(() => { try { ws.close(); } catch {} ok(null); }, 5000);
@@ -135,7 +136,7 @@ http.createServer(async (req, res) => {
         if (q('redo') === '1') for (const n of names) for (const s of cfg.slots) if (!only || s.name === only)
           ls(path.join(ROOT, 'output', n)).filter((f) => f.startsWith(s.name + '_')).forEach((f) => fs.rmSync(path.join(ROOT, 'output', n, f)));
       } else return json(res, { error: 'неизвестный режим' }, 400);
-      if (m === 'login') { try { const fresh = await C.ensureChrome((x) => push(x, 'sys')); if (fresh) await C.openPanel((x) => push(x, 'sys')); return json(res, { ok: true }); } catch (e) { return json(res, { error: e.message }, 500); } }
+      if (m === 'login') { try { await C.ensureChrome((x) => push(x, 'sys')); return json(res, { ok: true }); } catch (e) { return json(res, { error: e.message }, 500); } }
       const err = start(m, args); return json(res, err ? { error: err } : { ok: true }, err ? 409 : 200);
     }
     if (u.pathname === '/api/account') { // add | switch | remove
@@ -157,10 +158,11 @@ http.createServer(async (req, res) => {
   } catch (e) { json(res, { error: e.message }, 500); }
 }).listen(PORT, '127.0.0.1', () => {
   const url = 'http://localhost:' + PORT; console.log('Интерфейс: ' + url + '  (Ctrl+C — выход)');
-  if (!process.env.NO_OPEN) { // одно окно: Chrome со страницей Flow и панелью справа
-    (async () => {
-      try { const fresh = await C.ensureChrome((m) => console.log(m)); if (fresh) await C.openPanel((m) => console.log(m)); }
-      catch (e) { console.log(e.message + ' Открываю интерфейс в браузере по умолчанию.'); exec((process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open') + ' ' + url); }
-    })();
+  C.startInjector({ port: PORT, busy: () => !!child, say: (m) => console.log(m) });
+  if (!process.env.NO_OPEN) { // одно окно: Chrome со страницей Flow, панель встраивается справа
+    C.ensureChrome((m) => console.log(m)).catch((e) => {
+      console.log(e.message + ' Открываю интерфейс в браузере по умолчанию.');
+      exec((process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open') + ' ' + url);
+    });
   }
 });

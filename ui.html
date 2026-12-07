@@ -39,7 +39,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mu);font-size:13px}la
 <span class="row" style="margin-left:auto"><button onclick="api('open',{what:'out'})">📂 Папка с результатами</button><button class="d" id="stop" onclick="api('stop')" disabled>■ Остановить</button></span></div>
 <div class="bar" id="bar"><i style="background:var(--ok)" id="b1"></i><i style="background:var(--er)" id="b2"></i></div></header>
 <main>
-<section><h2><em>⚙</em>Подготовка (один раз)</h2><p class="h">Откроется Chrome с вашим профилем программы. Войдите в Google (один раз, вход запоминается) и откройте Flow. Эту панель можно держать справа: нажмите значок расширения «Flow Batch» рядом с адресной строкой.</p>
+<section><h2><em>⚙</em>Подготовка (один раз)</h2><p class="h">Откроется Chrome с вашим профилем программы. Войдите в Google (один раз, вход запоминается) и откройте Flow. Эта панель встраивается в страницу Flow справа. Кнопка «Flow Batch» на правом краю страницы скрывает и показывает панель.</p>
 <div class="row"><button class="p" onclick="start('login')">Открыть Chrome с панелью</button><span id="loginInfo" class="mu"></span></div>
 <div class="row" style="margin-top:10px"><b>Аккаунт Google:</b><select id="acc" style="font:inherit;padding:6px;border-radius:8px;background:var(--bg);color:var(--tx);border:1px solid var(--ln)"></select>
 <button onclick="accAct('switch')">Переключить</button><button onclick="accNew()">+ Добавить аккаунт</button><button class="d" onclick="accAct('remove')">Удалить</button></div>

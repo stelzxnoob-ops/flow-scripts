@@ -162,7 +162,7 @@ async function generate_(page, prompt, refs, outBase) {
   if (flag('--login')) { console.log('Chrome открыт. Войдите в Google в этом окне и откройте Flow. Панель программы: значок расширения справа от адресной строки.'); return; }
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + PORT);
   const ctx = browser.contexts()[0];
-  const isFlow = (p) => /(labs|flow)\.google/.test(p.url());
+  const isFlow = (p) => new RegExp(cfg.pageMatch || '(labs|flow)\\.google').test(p.url());
   let page = ctx.pages().find((p) => isFlow(p) && /\/project\//.test(p.url())) || ctx.pages().find(isFlow);
   if (!page) { page = await ctx.newPage(); await page.goto(cfg.flowUrl); }
   await page.bringToFront();

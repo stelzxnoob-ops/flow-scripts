@@ -1,5 +1,5 @@
 {
-  "flowUrl": "https://labs.google/fx/tools/flow",
+  "flowUrl": "http://localhost:4000/index.html",
   "chromePort": 9333,
   "waitSeconds": 240,
   "pauseBetweenSlotsSec": 5,
@@ -56,5 +56,6 @@
     "resultImg": [
       "img"
     ]
-  }
+  },
+  "pageMatch": "localhost:4000"
 }
