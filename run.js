@@ -1,7 +1,7 @@
 // Пакетная генерация в Google Flow. Запуск: node run.js [--login|--inspect|--only slot|--item имя]
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
-const { productsDir, listItems } = require('./lib');
+const { productsDir, listItems, loadSettings } = require('./lib');
 const { ensureChrome, PORT } = require('./chrome');
 const ROOT = __dirname;
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
@@ -43,15 +43,16 @@ async function getBytes(page, url) {
 const extOf = (b) => (b[0] === 0xff && b[1] === 0xd8 ? '.jpg' : b[0] === 0x89 && b[1] === 0x50 ? '.png' : b.slice(0, 4).toString() === 'RIFF' ? '.webp' : '.png');
 const mimeOf = (b) => ({ '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }[extOf(b)]);
 // Упрощённый «отпечаток» картинки (16x16, чёрно-белый) — чтобы отличать результат от загруженных референсов.
-async function hashBuf(buf) {
+async function hashBuf(buf, cover = false) { // cover: центральный квадрат (как миниатюры в библиотеке)
   try {
-    return await globalThis.__page.evaluate(async ([b64, mime]) => { // без новых вкладок: createImageBitmap + OffscreenCanvas
+    return await globalThis.__page.evaluate(async ([b64, mime, cover]) => { // без новых вкладок: createImageBitmap + OffscreenCanvas
       const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
       const bmp = await createImageBitmap(new Blob([u8], { type: mime }));
-      const c = new OffscreenCanvas(16, 16), x = c.getContext('2d'); x.drawImage(bmp, 0, 0, 16, 16);
+      const c = new OffscreenCanvas(16, 16), x = c.getContext('2d');
+      if (cover) { const s = Math.min(bmp.width, bmp.height); x.drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 16, 16); } else x.drawImage(bmp, 0, 0, 16, 16);
       const d = x.getImageData(0, 0, 16, 16).data, g = []; for (let i = 0; i < d.length; i += 4) g.push(d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11);
       const m = g.reduce((s, v) => s + v, 0) / g.length; return g.map((v) => (v > m ? '1' : '0')).join('');
-    }, [buf.toString('base64'), mimeOf(buf)]);
+    }, [buf.toString('base64'), mimeOf(buf), cover]);
   } catch { return null; }
 }
 const hamming = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
@@ -135,7 +136,8 @@ const CAPTURE_JS = `(() => {
     const clsOf = (x) => (x.getAttribute('class') || '').split(/\\s+/).filter((c) => c && !/^(ng-|mat-mdc-|cdk-)/.test(c)).slice(0, 2).join('.');
     const inOv = !!t.closest('.cdk-overlay-pane');
     const same = [...document.querySelectorAll(tag)].filter((x) => vis(x) && x.getAttribute('aria-label') === aria && (x.innerText || '').trim().slice(0, 40) === text && clsOf(x) === cls && (!inOv || x.closest('.cdk-overlay-pane')));
-    window.__fbRec({ tag, aria, text, role, cls, inOverlay: inOv, idx: Math.max(0, same.indexOf(t)), count: same.length });
+    const hasImg = t.tagName === 'IMG' || !!t.querySelector('img') || /url\\(/.test(getComputedStyle(t).backgroundImage);
+    window.__fbRec({ tag, aria, text, role, cls, inOverlay: inOv, hasImg, idx: Math.max(0, same.indexOf(t)), count: same.length });
   }, true);
 })()`;
 async function findByDesc(page, d) {
@@ -164,19 +166,26 @@ async function attachRecipe(page, list) {
     await sleep(2500);
   }
 }
-async function recordAttach(page) {
+async function recordAttach(page, lib = false) {
   const sample = [...files(path.join(ROOT, cfg.slots[0].foundationDir)), ...listItems().flatMap((i) => i.photos)][0];
-  if (!sample) throw new Error('Для записи нужен хотя бы один образец (шаг 3) или фото товара.');
+  if (!lib && !sample) throw new Error('Для записи нужен хотя бы один образец (шаг 3) или фото товара.');
   const steps = []; let t0 = Date.now();
   const push = (s) => { steps.push({ ...s, wait: Date.now() - t0 }); t0 = Date.now(); console.log('@@REC ' + steps.length + ' ' + (s.type === 'file' ? 'выбор файла' : '«' + (s.text || s.aria || s.tag) + '»')); };
   await page.exposeBinding('__fbRec', (_, d) => push({ type: 'click', ...d }));
-  page.on('filechooser', async (fc) => { push({ type: 'file' }); await fc.setFiles(sample); });
+  page.on('filechooser', async (fc) => { if (lib) { await fc.setFiles([]).catch(() => {}); return; } push({ type: 'file' }); await fc.setFiles(sample); });
   await page.evaluate(CAPTURE_JS);
-  console.log('Запись идёт. В окне Flow прикрепите ОДИН референс руками: «+» → «Загрузить» → (файл подставится сам) → клик по картинке, если нужно. Когда референс виден в поле запроса, нажмите «Готово» в панели.');
+  console.log(lib ? 'Запись идёт. В окне Flow: «+» → кликните по ОДНОМУ образцу в библиотеке (он должен прикрепиться к запросу). Затем нажмите «Готово» в панели.'
+    : 'Запись идёт. В окне Flow прикрепите ОДИН референс руками: «+» → «Загрузить» → (файл подставится сам) → клик по картинке, если нужно. Когда референс виден в поле запроса, нажмите «Готово» в панели.');
   await new Promise((r) => process.stdin.once('data', r));
-  if (!steps.some((s) => s.type === 'file')) throw new Error('В записи не было выбора файла. Повторите: «+» → «Загрузить».');
-  fs.writeFileSync(RECIPE, JSON.stringify({ savedAt: new Date().toISOString(), steps }, null, 1));
-  console.log(`Записано шагов: ${steps.length}. Дальше программа будет прикреплять референсы так же.`);
+  if (lib) {
+    if (!steps.some((s) => s.type === 'click')) throw new Error('В записи нет кликов. Повторите: «+» → клик по образцу.');
+    // выбор образца = последний клик по картинке; всё после него (закрыть, убрать и т.п.) отбрасываем
+    let pi = -1; steps.forEach((s, i) => { if (s.type === 'click' && s.hasImg) pi = i; });
+    if (pi < 0) pi = steps.length - 1;
+    steps.length = pi + 1; steps[pi].pick = true;
+  } else if (!steps.some((s) => s.type === 'file')) throw new Error('В записи не было выбора файла. Повторите: «+» → «Загрузить».');
+  fs.writeFileSync(lib ? LIB_RECIPE : RECIPE, JSON.stringify({ savedAt: new Date().toISOString(), steps }, null, 1));
+  console.log(`Записано шагов: ${steps.length}.`);
 }
 function strategies() {
   const all = [...(fs.existsSync(RECIPE) ? ['recipe'] : []), 'menu', 'paste', 'drop'];
@@ -191,6 +200,80 @@ async function attachRefs(page, list, strat) {
   return attachMenu(page, list);
 }
 
+
+// ---- Библиотека проекта Flow: образцы загружены один раз, дальше выбираем их по картинке ----
+const LIB_RECIPE = path.join(ROOT, 'attach_library_recipe.json'), LIB_FILE = path.join(ROOT, 'library.json');
+const projectId = (u) => (String(u).match(/\/project\/([^/?#]+)/) || [])[1] || String(u).split('?')[0];
+async function pickByHash(page, file, d = {}) { // найти среди видимых миниатюр ту, что похожа на файл образца, вернуть локатор
+  const target = fs.readFileSync(file);
+  const targets = [await hashBuf(target), await hashBuf(target, true)].filter(Boolean);
+  if (!targets.length) throw new Error('ATTACH: не удалось посчитать отпечаток образца ' + path.basename(file));
+  const list = await page.evaluate(() => {
+    const ov = [...document.querySelectorAll('.cdk-overlay-pane')], scope = ov.length ? ov : [document], out = []; let id = 0;
+    document.querySelectorAll('[data-fbpick]').forEach((e) => e.removeAttribute('data-fbpick'));
+    for (const s of scope) for (const e of s.querySelectorAll('img, [style*="background-image"]')) {
+      const b = e.getBoundingClientRect(); if (b.width < 24 || b.height < 24 || e.closest('#flowbatch-frame')) continue;
+      const src = e.tagName === 'IMG' ? (e.currentSrc || e.src) : ((getComputedStyle(e).backgroundImage.match(/url\(["']?(.*?)["']?\)/) || [])[1]);
+      if (!src) continue; e.setAttribute('data-fbpick', String(id)); out.push({ id: id++, src });
+    }
+    return out.slice(0, 80);
+  });
+  let best = null;
+  for (const c of list) {
+    let buf; try { buf = await getBytes(page, c.src); } catch { continue; }
+    const h = await hashBuf(buf); if (!h) continue;
+    const dist = Math.min(...targets.map((t) => hamming(t, h)));
+    if (process.env.FB_DEBUG) console.log('DBG pick', c.id, dist);
+    if (!best || dist < best.dist) best = { ...c, dist };
+  }
+  if (!best || best.dist > (cfg.pickThreshold ?? 70)) throw new Error(`ATTACH: образец «${path.basename(file)}» не найден среди ${list.length} картинок в окне (лучшее совпадение: ${best ? best.dist : '—'}). Нажмите «Загрузить образцы в проект Flow».`);
+  return page.locator(`[data-fbpick="${best.id}"]`).first();
+}
+async function attachLibrary(page, file, mode) {
+  if (mode === 'recipe' && fs.existsSync(LIB_RECIPE)) {
+    const rec = JSON.parse(fs.readFileSync(LIB_RECIPE, 'utf8')), clicks = rec.steps.filter((s) => s.type === 'click');
+    for (let i = 0; i < clicks.length; i++) {
+      const s = clicks[i]; await sleep(Math.min(Math.max(s.wait || 0, 400), 6000));
+      if (i === clicks.length - 1 || s.pick) { await (await pickByHash(page, file)).click(); continue; }
+      let el = null; for (let k = 0; k < 8 && !el; k++) { el = await findByDesc(page, s); if (!el) await sleep(500); }
+      if (!el) throw new Error(`ATTACH: не найден элемент записанного шага ${i + 1} («${s.text || s.aria || s.tag}»). Запишите выбор из библиотеки заново.`);
+      await el.click();
+    }
+  } else { // без записи: открыть «+» и поискать образец среди миниатюр
+    const add = await first(page, cfg.selectors.promptAddBtn); if (!add) throw new Error('ATTACH: не найдена кнопка «+» в окне запроса.');
+    await add.click(); await sleep(1500);
+    await (await pickByHash(page, file)).click();
+  }
+  await sleep(1800);
+}
+async function uploadLibrary(page) { // один раз: загрузить образцы в библиотеку текущего проекта
+  const all = cfg.slots.flatMap((s) => files(path.join(ROOT, s.foundationDir)).map((f) => ({ slot: s.name, f })));
+  if (!all.length) throw new Error('Нет образцов: добавьте фото в шаге 3.');
+  cur = { key: 'library', n: 0, clicked: false };
+  console.log(`Загружаю ${all.length} образцов в проект Flow...`);
+  await attachMenu(page, all.map((x) => x.f));
+  await snap(page, 'library-uploaded');
+  const hashes = {}; for (const x of all) hashes[x.slot] = await hashBuf(fs.readFileSync(x.f));
+  fs.writeFileSync(LIB_FILE, JSON.stringify({ project: projectId(page.url()), at: new Date().toISOString(), files: all.map((x) => path.basename(x.f)), hashes }, null, 1));
+  console.log('Образцы загружены в проект. Теперь для каждой генерации программа будет выбирать их из библиотеки.');
+}
+async function clearComposer(page) { // убрать уже прикреплённое в окне запроса (остатки прошлой попытки)
+  for (let round = 0; round < 6; round++) {
+    const clicked = await page.evaluate(([boxSels, addSels, genSels]) => {
+      const q = (sels) => { for (const s of sels) { try { const e = document.querySelector(s); if (e) return e; } catch {} } return null; };
+      const box = q(boxSels), add = q(addSels), gen = q(genSels); if (!box) return false;
+      let c = box; for (let i = 0; i < 8 && c.parentElement; i++) { c = c.parentElement; if (add && c.contains(add)) break; }
+      const re = /(remove|delete|удал|убрать|^close$|^cancel$|^clear$|закрыть|очистить)/i;
+      for (const b of c.querySelectorAll('button,[role=button]')) {
+        if (b === add || b === gen || add?.contains(b) || gen?.contains(b)) continue;
+        const label = (b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '').trim();
+        if (re.test(label.trim()) && b.getBoundingClientRect().width > 0) { b.click(); return true; }
+      }
+      return false;
+    }, [cfg.selectors.promptBox, cfg.selectors.promptAddBtn, cfg.selectors.generateBtn]).catch(() => false);
+    if (!clicked) return; await sleep(500);
+  }
+}
 async function closeOverlays(page) { // закрыть открытые меню/окна, которые перекрывают страницу
   for (let i = 0; i < 4; i++) {
     const bd = page.locator('.cdk-overlay-backdrop-showing, .cdk-overlay-backdrop.cdk-overlay-dark-backdrop').first();
@@ -230,13 +313,24 @@ async function shieldPanel(page, on) {
   }, [on, [...cfg.selectors.promptBox, ...cfg.selectors.promptAddBtn, ...cfg.selectors.generateBtn]]).catch(() => {});
 }
 
-async function generate(page, prompt, refs, outBase) {
+async function generate(page, prompt, refs, outBase, bases = []) {
   await closeOverlays(page);
+  await clearComposer(page);
   await shieldPanel(page, true);
-  try { return await generate_(page, prompt, refs, outBase); } finally { await shieldPanel(page, false); }
+  try { return await generate_(page, prompt, refs, outBase, bases); } finally { await shieldPanel(page, false); }
 }
 
-async function generate_(page, prompt, refs, outBase) {
+async function generate_(page, prompt, refs, outBase, bases = []) {
+  for (const bf of bases) { // образцы — из библиотеки проекта (находим по картинке)
+    const m0 = await composerCount(page);
+    await attachLibrary(page, bf, cur.libMode);
+    await closeOverlays(page);
+    await snap(page, 'library-' + path.basename(bf).slice(0, 12));
+    if ((await composerCount(page)) <= m0) {
+      warn(`Образец «${path.basename(bf)}» выбран из библиотеки, но в окне запроса ничего не прибавилось.`);
+      if (!cur.lastStrategy) throw new Error('ATTACH: образец из библиотеки не прикрепился.');
+    }
+  }
   const strat = cur.strategy, n0 = await composerCount(page);
   await attachRefs(page, refs, strat);
   await closeOverlays(page);
@@ -264,7 +358,7 @@ async function generate_(page, prompt, refs, outBase) {
   cur.clicked = true;
   await sleep(3000); await snap(page, 'generating');
   // ждём новые картинки и пока их число перестанет расти; параллельно следим за сообщениями об ошибке/лимите
-  const refHashes = []; for (const f of refs) { const h = await hashBuf(fs.readFileSync(f)); if (h) refHashes.push(h); }
+  const refHashes = []; for (const f of [...bases, ...refs]) { const h = await hashBuf(fs.readFileSync(f)); if (h) refHashes.push(h); }
   const end = Date.now() + cfg.waitSeconds * 1000, warned = new Set();
   let fresh = [], stable = 0, last = -1, results = [];
   const collect = async (urls) => { // скачать и отсеять референсы/мелочь
@@ -305,7 +399,7 @@ async function generate_(page, prompt, refs, outBase) {
 }
 
 (async () => {
-  if (!flag('--login') && !flag('--inspect') && !flag('--record-attach') && !read(cfg.masterPromptFile)) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2).'); return; }
+  if (!flag('--login') && !flag('--inspect') && !flag('--record-attach') && !flag('--record-library') && !flag('--upload-library') && !read(cfg.masterPromptFile)) { console.log('ОШИБКА: мастер-промпт пустой. Впишите его в интерфейсе (шаг 2).'); return; }
   try { await ensureChrome(console.log); } catch (e) { console.log('ОШИБКА: ' + e.message); return; }
   if (flag('--login')) { console.log('Chrome открыт. Войдите в Google в этом окне и откройте Flow. Панель программы: значок расширения справа от адресной строки.'); return; }
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + PORT);
@@ -316,6 +410,8 @@ async function generate_(page, prompt, refs, outBase) {
   await page.bringToFront(); globalThis.__page = page;
 
   if (flag('--record-attach')) { await recordAttach(page); await browser.close(); return; }
+  if (flag('--record-library')) { await recordAttach(page, true); await browser.close(); return; }
+  if (flag('--upload-library')) { await uploadLibrary(page); await browser.close(); return; }
   if (flag('--inspect')) {
     console.log('Откройте в Flow экран создания картинки (с полем промпта), затем нажмите Enter здесь.');
     await new Promise((r) => process.stdin.once('data', r));
@@ -352,7 +448,8 @@ async function generate_(page, prompt, refs, outBase) {
       if (fatal) break;
       if (fs.readdirSync(outDir).some((f) => f.startsWith(slot.name + '_') && !f.includes('_error'))) { console.log(`[${item.name}] ${slot.name}: уже есть, пропускаю`); console.log(`@@SKIP ${item.name}|${slot.name}`); continue; }
       const prompt = [master, read(slot.promptFile)].filter(Boolean).join('\n\n');
-      const refs = [...files(path.join(ROOT, slot.foundationDir)), ...(slot.withProduct ? item.photos : [])];
+      const useLib = !!loadSettings().useLibrary, baseFiles = files(path.join(ROOT, slot.foundationDir)), productFiles = slot.withProduct ? item.photos : [];
+      const refs = useLib ? productFiles : [...baseFiles, ...productFiles], bases = useLib ? baseFiles : [];
       console.log(`@@START ${item.name}|${slot.name}`);
       console.log(`[${item.name}] ${slot.name}: ${refs.length} реф., генерирую...`);
       try {
@@ -360,8 +457,9 @@ async function generate_(page, prompt, refs, outBase) {
         let n; const strs = strategies(), maxAttempts = Math.max((cfg.retries ?? 1) + 1, strs.length);
         for (let attempt = 0; ; attempt++) {
           const si = Math.min(attempt, strs.length - 1);
-          cur = { key: `${item.name}__${slot.name}`, n: attempt ? cur.n : 0, clicked: false, strategy: strs[si], lastStrategy: si === strs.length - 1 };
-          try { n = await generate(page, prompt, refs, path.join(outDir, slot.name)); fs.writeFileSync(STRAT_FILE, JSON.stringify({ good: cur.strategy })); break; }
+          const libModes = [...(fs.existsSync(LIB_RECIPE) ? ['recipe'] : []), 'auto'];
+          cur = { key: `${item.name}__${slot.name}`, n: attempt ? cur.n : 0, clicked: false, strategy: strs[si], lastStrategy: si === strs.length - 1, libMode: libModes[Math.min(attempt, libModes.length - 1)] };
+          try { n = await generate(page, prompt, refs, path.join(outDir, slot.name), bases); fs.writeFileSync(STRAT_FILE, JSON.stringify({ good: cur.strategy })); break; }
           catch (e) { // повтор: до запуска генерации, либо если агент написал, что нет референсов (лимит при этом не тратится)
             const retriable = (!cur.clicked || /^REFS/.test(e.message)) && attempt < maxAttempts - 1 && !/^(Не нашёл|LIMIT)/.test(e.message);
             if (retriable) { warn(`Повтор ${attempt + 1} (следующий способ прикрепления: «${strs[Math.min(attempt + 1, strs.length - 1)]}»): ${e.message}`); await closeOverlays(page); await sleep(2500); continue; }

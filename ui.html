@@ -54,7 +54,11 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mu);font-size:13px}la
 <div id="drop"></div><div id="fwarn" class="warn"></div></section><section><h2><em>2</em>Мастер-промпт</h2><p class="h">Общие правила для всех фото: стиль, свет, фон. К нему автоматически добавляется короткая инструкция слота.</p>
 <textarea id="p_master" placeholder="Вставьте мастер-промпт сюда"></textarea>
 <div class="row" style="margin-top:6px"><button onclick="savePrompt('master',this)">Сохранить</button><span id="mwarn" class="warn"></span></div>
-<details><summary>Инструкции для каждого слота (уже заполнены, можно менять)</summary><div id="slotPrompts"></div></details></section><section><h2>Фундамент — готовые генерации</h2><p class="h">Вставьте по одному готовому фото (Ctrl+V, перетащить или выбрать файл). Flow сделает такое же, но с вашим товаром.</p><div class="samples" id="samples"></div></section>
+<details><summary>Инструкции для каждого слота (уже заполнены, можно менять)</summary><div id="slotPrompts"></div></details></section><section><h2>Фундамент — готовые генерации</h2><p class="h">Вставьте по одному готовому фото (Ctrl+V, перетащить или выбрать файл). Flow сделает такое же, но с вашим товаром.</p><div class="samples" id="samples"></div>
+<div style="margin-top:12px;padding:10px;border:1px solid var(--ln);border-radius:8px"><label class="row" style="font-weight:600"><input type="checkbox" id="useLib" onchange="api('set-option',{key:'useLibrary',value:this.checked?1:0}).then(load)">Образцы лежат в проекте Flow (загрузить один раз, потом выбирать из библиотеки)</label>
+<p class="h" id="libInfo" style="margin:6px 0 8px"></p>
+<div class="row"><button class="p" id="libUp" onclick="start('upload-library')">⬆ Загрузить образцы в проект Flow</button><button id="libRec" onclick="start('record-library')">🎬 Записать выбор из библиотеки</button><button id="libDone" onclick="api('enter')" style="display:none">✅ Готово — образец прикреплён</button><button class="d" id="libReset" onclick="if(confirm('Забыть загрузку и запись?')){api('library-reset').then(load)}" style="display:none">Сбросить</button></div>
+<p class="h" id="libHint" style="display:none;margin:8px 0 0">Во Flow нажмите «+» и кликните по <b>одному</b> образцу в библиотеке, чтобы он прикрепился к запросу. Потом нажмите «Готово». (Открытый проект Flow должен быть тем, куда загружены образцы.)</p></div></section>
 
 <section><div class="row"><h2 style="margin:0"><em>▶</em>Запуск</h2><span id="cnt" class="mu"></span>
 <span class="row" style="margin-left:auto"><label class="row mu" style="font-size:13px"><input type="checkbox" id="all" checked onchange="toggleAll(this.checked)">выбрать все</label><button class="p" id="go" onclick="runSel()">▶ Запустить выбранные</button></span></div>
@@ -103,12 +107,15 @@ function renderTop(){
  const wl=$('warns');wl.innerHTML='';(S.prog.warnings||[]).slice(-6).reverse().forEach(w=>{const d=document.createElement('div');d.className='warn';d.style.margin='2px 0';d.textContent=w.t+'  ⚠ '+w.text;wl.append(d)});
  const p=S.prog,tot=p.total||0,pc=(n)=>tot?n/tot*100+'%':'0';
  $('b1').style.width=pc(p.done+p.skipped);$('b2').style.width=pc(p.failed);
- $('pill').textContent=S.running?'Работает: '+({login:'вход',inspect:'проверка',run:'генерация',record:'запись'}[S.mode]||S.mode):'Свободно';$('pill').className='pill'+(S.running?' run':'');
+ $('pill').textContent=S.running?'Работает: '+({login:'вход',inspect:'проверка',run:'генерация',record:'запись','record-library':'запись','upload-library':'загрузка образцов'}[S.mode]||S.mode):'Свободно';$('pill').className='pill'+(S.running?' run':'');
  $('ptxt').textContent=S.mode==='run'&&tot?`Сделано ${p.done+p.skipped} из ${tot}`+(p.failed?`, ошибок ${p.failed}`:'')+(p.current?` · сейчас: ${p.current.item} → ${LBL[p.current.slot]}`:''):'';
  $('stop').disabled=!S.running;$('enter').style.display=S.running&&S.mode==='inspect'?'':'none';$('go').disabled=S.running;
  const ac=$('acc');if(document.activeElement!==ac){ac.innerHTML='';S.accounts.forEach(a=>{const o=document.createElement('option');o.value=a.name;o.textContent=`${a.name} — сегодня: ${a.today} изобр.`;if(a.name===S.account)o.selected=true;ac.append(o)})}
  $('recInfo').textContent=S.recipe?'✓ Запись есть: программа повторяет ваши шаги.'+(S.strategy?' Рабочий способ: «'+S.strategy+'».':''):'Записи нет. Пока программа пробует способы сама: меню «+», вставка, перетаскивание'+(S.strategy?' (последний рабочий: «'+S.strategy+'»)':'')+'. Если референсы не прикрепляются — запишите один раз.';
  $('recDone').style.display=S.running&&S.mode==='record'?'':'none';$('recHint').style.display=S.running&&S.mode==='record'?'block':'none';$('recBtn').disabled=S.running;$('recDel').style.display=S.recipe&&!S.running?'':'none';
+ $('useLib').checked=!!S.useLibrary;
+ $('libInfo').textContent=(S.library?'✓ Образцы загружены в проект '+String(S.library.project).slice(0,8)+'… ('+S.library.files.length+' шт., '+new Date(S.library.at).toLocaleString('ru-RU')+'). Для другого проекта Flow загрузите заново. ':'Образцы в проект ещё не загружены. ')+(S.libRecipe?'Есть запись выбора из библиотеки.':'Без записи программа сама ищет образец по картинке в окне «+».');
+ $('libDone').style.display=S.running&&S.mode==='record-library'?'':'none';$('libHint').style.display=S.running&&S.mode==='record-library'?'block':'none';$('libUp').disabled=S.running;$('libRec').disabled=S.running;$('libReset').style.display=(S.library||S.libRecipe)&&!S.running?'':'none';
  $('loginInfo').textContent=S.chromeUp?'✓ Chrome открыт':(S.loggedIn?'Chrome закрыт (вход сохранён)':'Chrome ещё не открывали')}
 function render(){renderTop();
  const mp=S.prompts.master,pm=$('p_master');if(!pm.dataset.i){pm.dataset.i=1;pm.oninput=()=>editing=true}

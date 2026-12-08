@@ -9,3 +9,5 @@ live/
 attach_recipe.json
 attach_strategy.json
 inspect_composer.html
+library.json
+attach_library_recipe.json

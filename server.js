@@ -50,7 +50,7 @@ async function state() {
     return { name: it.name, photos: it.photos.map((p) => path.relative(pdir, p)), outputs: Object.fromEntries(cfg.slots.map((s) => [s.name, { files: out.filter((f) => f.startsWith(s.name + '_') && !f.includes('_error')), error: out.includes(s.name + '_error.png') }])) };
   });
   const prompts = { master: fs.readFileSync(path.join(ROOT, cfg.masterPromptFile), 'utf8'), ...Object.fromEntries(cfg.slots.map((s) => [s.name, fs.readFileSync(path.join(ROOT, s.promptFile), 'utf8')])) };
-  return { running: !!child, mode, prog, slots, items, prompts, productsDir: pdir, defaultDir: !st.productsDir, dirExists: fs.existsSync(pdir), loggedIn: fs.existsSync(L.profileDir()), chromeUp: await C.chromeUp(), recipe: fs.existsSync(path.join(ROOT, 'attach_recipe.json')), strategy: (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'attach_strategy.json'), 'utf8')).good; } catch { return null; } })(), accounts: L.accounts().map((n) => ({ name: n, today: L.usageToday(n) })), account: L.activeAccount() };
+  return { running: !!child, mode, prog, slots, items, prompts, productsDir: pdir, defaultDir: !st.productsDir, dirExists: fs.existsSync(pdir), loggedIn: fs.existsSync(L.profileDir()), chromeUp: await C.chromeUp(), recipe: fs.existsSync(path.join(ROOT, 'attach_recipe.json')), libRecipe: fs.existsSync(path.join(ROOT, 'attach_library_recipe.json')), useLibrary: !!st.useLibrary, library: (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'library.json'), 'utf8')); } catch { return null; } })(), strategy: (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'attach_strategy.json'), 'utf8')).good; } catch { return null; } })(), accounts: L.accounts().map((n) => ({ name: n, today: L.usageToday(n) })), account: L.activeAccount() };
 }
 
 const body = (req) => new Promise((ok) => { const c = []; req.on('data', (b) => c.push(b)); req.on('end', () => ok(Buffer.concat(c))); });
@@ -130,7 +130,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/api/open') { const w = q('what'); openFolder(w === 'products' ? L.productsDir() : w === 'root' ? ROOT : path.join(ROOT, 'output')); return json(res, { ok: true }); }
     if (u.pathname === '/api/start') {
       const m = q('mode'); let args = [];
-      if (m === 'login') args = ['--login']; else if (m === 'inspect') args = ['--inspect']; else if (m === 'record') args = ['--record-attach'];
+      if (m === 'login') args = ['--login']; else if (m === 'inspect') args = ['--inspect']; else if (m === 'record') args = ['--record-attach']; else if (m === 'record-library') args = ['--record-library']; else if (m === 'upload-library') args = ['--upload-library'];
       else if (m === 'run') {
         const names = (q('items') || '').split('|').filter(Boolean), only = q('only');
         if (names.length) args.push('--items', names.join('|')); if (only) args.push('--only', only);
@@ -154,6 +154,8 @@ http.createServer(async (req, res) => {
       return json(res, { ok: true });
     }
     if (u.pathname === '/api/recipe-delete') { fs.rmSync(path.join(ROOT, 'attach_recipe.json'), { force: true }); fs.rmSync(path.join(ROOT, 'attach_strategy.json'), { force: true }); return json(res, { ok: true }); }
+    if (u.pathname === '/api/set-option') { const k = q('key'); if (!['useLibrary'].includes(k)) return json(res, { error: 'нет такой настройки' }, 400); L.saveSettings({ ...L.loadSettings(), [k]: q('value') === '1' }); return json(res, { ok: true }); }
+    if (u.pathname === '/api/library-reset') { fs.rmSync(path.join(ROOT, 'library.json'), { force: true }); fs.rmSync(path.join(ROOT, 'attach_library_recipe.json'), { force: true }); return json(res, { ok: true }); }
     if (u.pathname === '/api/enter') { if (child) child.stdin.write('\n'); return json(res, { ok: true }); }
     if (u.pathname === '/api/stop') { if (child) child.kill(); return json(res, { ok: true }); }
     res.writeHead(404); res.end();
